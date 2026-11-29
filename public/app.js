@@ -1,0 +1,751 @@
+/* WSS — واجهة التطبيق (Vanilla JS، بدون مكتبات) */
+'use strict';
+
+const app = document.getElementById('app');
+const state = { user: null, workers: [], admin: null, q: '', by: 'auto', tab: 'search', viewerResults: null };
+
+/* ------------------------------ أدوات ------------------------------ */
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'content-type': 'application/json' } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'same-origin'
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* ignore */ }
+  if (!res.ok) {
+    const err = new Error(data.error || 'حصل خطأ، جرب تاني');
+    err.field = data.field;
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function toast(msg, isErr) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.className = 'toast'; }, 2600);
+}
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RE_NID = /^[0-9]{14}$/;
+const RE_PHONE = /^01[0125][0-9]{8}$/;
+const msgNid = 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)';
+const msgPhone = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015';
+const initials = (name) => (name || '؟').trim().charAt(0);
+const fmtDate = (iso) => new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function go(hash) {
+  location.hash = hash;
+  window.scrollTo({ top: 0 });
+}
+
+function topbar(title, sub, opts = {}) {
+  return `
+  <div class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <img class="brand-mark" src="/icons/logo.png" alt="WSS">
+        <div>
+          <div class="brand-title">${esc(title)}</div>
+          <div class="brand-sub">${esc(sub)}</div>
+        </div>
+      </div>
+      ${opts.right || `<button class="avatar" data-act="menu" title="حسابي" aria-label="حسابي">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c1.1-3.6 3.9-5.4 7.2-5.4s6.1 1.8 7.2 5.4"/></svg>
+      </button>`}
+    </div>
+    ${opts.search || ''}
+  </div>`;
+}
+
+/* ------------------------------ الدخول والتسجيل ------------------------------ */
+
+function loginView() {
+  app.innerHTML = `
+  <div class="screen">
+    <div class="auth-hero">
+      <img class="auth-logo" src="/icons/logo.png" alt="WSS">
+      <h1 class="auth-name">WSS</h1>
+      <p>سجل العاملين — بيانات العاملين وبطاقات الرقم القومي في مكان واحد</p>
+    </div>
+
+    <div class="card auth-card">
+      <h2 style="font-size:18px; margin-bottom:4px">تسجيل الدخول</h2>
+      <p class="muted small" style="margin-bottom:16px">ادخل بالإيميل وكلمة السر</p>
+      <form id="login-form" novalidate>
+        <div class="field" data-f="email">
+          <label for="lg-email">البريد الإلكتروني</label>
+          <input id="lg-email" name="email" type="email" inputmode="email" dir="ltr" placeholder="name@company.com" autocomplete="username">
+          <div class="err">اكتب إيميل صحيح</div>
+        </div>
+        <div class="field" data-f="password">
+          <label for="lg-pass">كلمة السر</label>
+          <input id="lg-pass" name="password" type="password" placeholder="••••••••" autocomplete="current-password">
+          <div class="err">كلمة السر مطلوبة</div>
+        </div>
+        <button class="btn btn-red" type="submit" id="lg-btn">دخول</button>
+      </form>
+      <div class="divider"></div>
+      <button class="btn btn-ghost" data-act="to-register">تسجيل شركة جديدة</button>
+    </div>
+
+    <div class="auth-foot">
+      بياناتك محفوظة ومشفّرة، وكلمات السر متخزنة مشفّرة ولا يمكن الاطلاع عليها.
+    </div>
+  </div>`;
+
+  document.querySelector('[data-act="to-register"]').onclick = () => go('#/register');
+  const form = document.getElementById('login-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const btn = document.getElementById('lg-btn');
+    btn.disabled = true; btn.textContent = 'جاري الدخول…';
+    try {
+      const { user } = await api('/api/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
+      state.user = user;
+      go(homeRoute(user));
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = 'دخول';
+    }
+  };
+}
+
+function showFieldErrors(form, errors) {
+  form.querySelectorAll('.field').forEach((f) => {
+    f.classList.remove('invalid');
+    const e = f.querySelector('.err');
+    if (e) e.textContent = '';
+  });
+  const keys = Object.keys(errors);
+  keys.forEach((k) => {
+    const f = form.querySelector(`[data-f="${k}"]`);
+    if (f) { f.classList.add('invalid'); const e = f.querySelector('.err'); if (e) e.textContent = errors[k]; }
+  });
+  if (keys.length) {
+    const first = form.querySelector(`[data-f="${keys[0]}"]`);
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  return keys.length === 0;
+}
+
+function checkRegister(body) {
+  const e = {};
+  if ((body.name || '').trim().length < 3) e.name = 'اكتب الاسم بالكامل';
+  if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
+  if ((body.companyAddress || '').trim().length < 3) e.companyAddress = 'اكتب عنوان الشركة';
+  if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
+  if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
+  if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test((body.email || '').trim())) e.email = 'الإيميل غير صحيح';
+  if ((body.password || '').length < 8) e.password = 'كلمة السر لازم 8 حروف أو أرقام على الأقل';
+  return e;
+}
+
+function checkWorker(body) {
+  const e = {};
+  if ((body.name || '').trim().length < 3) e.name = 'اكتب اسم العامل';
+  if ((body.job || '').trim().length < 2) e.job = 'اكتب الوظيفة';
+  if (!body.maritalStatus) e.maritalStatus = 'اختر الحالة الاجتماعية';
+  if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
+  if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
+  if ((body.address || '').trim().length < 3) e.address = 'اكتب عنوان السكن بالتفصيل';
+  if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
+  if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
+  return e;
+}
+
+function registerView() {
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">تسجيل شركة جديدة</div>
+        <div style="width:52px"></div>
+      </div>
+    </div>
+    <div class="card">
+      <p class="muted small" style="margin-bottom:16px">سجّل بياناتك مرة واحدة، وبعدها تقدر تدخل بالإيميل وكلمة السر وتضيف عاملين شركتك.</p>
+      <form id="reg-form" novalidate>
+        <div class="field" data-f="name"><label>الاسم بالكامل</label><input name="name" autocomplete="name" placeholder="مثال: محمد أحمد علي"><div class="err"></div></div>
+        <div class="field" data-f="companyName"><label>اسم الشركة</label><input name="companyName" placeholder="مثال: شركة النور للمقاولات"><div class="err"></div></div>
+        <div class="field" data-f="companyAddress"><label>عنوان الشركة</label><input name="companyAddress" placeholder="مثال: الزقازيق - شارع الجيش - برج النور"><div class="err"></div></div>
+        <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" placeholder="29001011234567"><div class="err"></div></div>
+        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" placeholder="مثال: الزقازيق - الشرقية"><div class="err"></div></div>
+        <div class="field" data-f="phone"><label>رقم الهاتف المحمول <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
+        <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
+        <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
+        <button class="btn btn-red" type="submit" id="reg-btn">إنشاء الحساب</button>
+      </form>
+    </div>
+    <div class="auth-foot">بتسجيلك أنت مسؤول عن الحصول على موافقة العاملين على تسجيل بياناتهم.</div>
+  </div>`;
+
+  document.querySelector('[data-act="back"]').onclick = () => go('#/login');
+  const form = document.getElementById('reg-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const body = Object.fromEntries(fd.entries());
+    const errs = checkRegister(body);
+    if (!showFieldErrors(form, errs)) {
+      toast(Object.values(errs)[0], true);
+      return;
+    }
+    const btn = document.getElementById('reg-btn');
+    btn.disabled = true; btn.textContent = 'جاري التسجيل…';
+    try {
+      const { user } = await api('/api/auth/register', { method: 'POST', body });
+      state.user = user;
+      toast('تم إنشاء الحساب');
+      go('#/workers');
+    } catch (err) {
+      if (err.field) {
+        const f = form.querySelector(`[data-f="${err.field}"]`);
+        if (f) { f.classList.add('invalid'); f.querySelector('.err').textContent = err.message; }
+      }
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = 'إنشاء الحساب';
+    }
+  };
+}
+
+/* ------------------------------ مسؤول الشركة ------------------------------ */
+
+async function workersView() {
+  app.innerHTML = `${topbar('WSS', 'جاري التحميل…')}<div class="empty">تحميل…</div>`;
+  const { workers } = await api('/api/workers');
+  state.workers = workers;
+  const list = workers;
+
+  app.innerHTML = `
+  <div class="screen">
+    ${topbar(state.user.companyName || 'شركتي', `${workers.length} عامل مسجّل`)}
+    <div class="section-title"><span>العاملين</span><span class="count">${list.length}</span></div>
+    <div class="pad">
+      ${list.length ? list.map(workerRow).join('') : `<div class="empty"><div class="eico">🗂️</div><p>لسه مفيش عاملين. اضغط «إضافة عامل» وابدأ.</p></div>`}
+    </div>
+    <button class="fab" data-act="add">＋ إضافة عامل</button>
+  </div>`;
+
+  document.querySelector('[data-act="add"]').onclick = () => go('#/worker/new');
+  document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
+  document.querySelectorAll('[data-worker]').forEach((el) => {
+    el.onclick = () => go('#/worker/' + el.dataset.worker);
+  });
+}
+
+function workerRow(w) {
+  return `
+  <div class="worker" data-worker="${w.id}">
+    <div class="wavatar">${esc(initials(w.name))}</div>
+    <div class="worker-main">
+      <div class="worker-name">${esc(w.name)}</div>
+      <div class="worker-meta">${esc(w.job)} · ${esc(w.nationalId)}</div>
+      <div class="worker-meta">${esc(w.residence || '')}</div>
+      <div class="worker-meta">${esc(w.address || '')}</div>
+    </div>
+    <div class="chev">›</div>
+  </div>`;
+}
+
+async function workerFormView(id) {
+  let w = { name: '', job: '', residence: '', nationalId: '', address: '', maritalStatus: '', phone: '', companyName: state.user.companyName || '' };
+  if (id) {
+    const res = await api('/api/workers/' + id);
+    w = res.worker;
+  }
+  const marital = ['أعزب', 'متزوج', 'مطلق', 'أرمل'];
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">${id ? 'تعديل بيانات العامل' : 'إضافة عامل جديد'}</div>
+        <div style="width:52px"></div>
+      </div>
+    </div>
+    <form id="wform" novalidate>
+      <div class="card">
+        <div class="field" data-f="name"><label>اسم العامل</label><input name="name" value="${esc(w.name)}" placeholder="الاسم بالكامل"><div class="err"></div></div>
+        <div class="row">
+          <div class="field" data-f="job"><label>الوظيفة</label><input name="job" value="${esc(w.job)}" placeholder="مثال: فني كهرباء"><div class="err"></div></div>
+          <div class="field" data-f="maritalStatus"><label>الحالة الاجتماعية</label>
+            <select name="maritalStatus">
+              <option value="">اختر</option>
+              ${marital.map((m) => `<option ${w.maritalStatus === m ? 'selected' : ''}>${m}</option>`).join('')}
+            </select><div class="err"></div></div>
+        </div>
+        <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" value="${esc(w.nationalId)}"><div class="err"></div></div>
+        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" value="${esc(w.residence)}" placeholder="مثال: الزقازيق - الشرقية"><div class="err"></div></div>
+        <div class="field" data-f="address"><label>عنوان السكن <span class="hint">بالتفصيل</span></label><input name="address" value="${esc(w.address)}" placeholder="الشارع - رقم العمارة - الدور"><div class="err"></div></div>
+        <div class="row">
+          <div class="field" data-f="phone"><label>رقم الهاتف <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" value="${esc(w.phone)}"><div class="err"></div></div>
+          <div class="field" data-f="companyName"><label>اسم الشركة</label><input name="companyName" value="${esc(w.companyName)}"><div class="err"></div></div>
+        </div>
+      </div>
+
+      <div class="section-title"><span>صور بطاقة الرقم القومي</span></div>
+      <div class="card">
+        <div class="row" style="gap:12px">
+          <div class="field" data-f="idFront" style="margin:0">
+            <label>الوجه (أمام)</label>
+            <label class="upload ${id && w.idFront ? 'has' : ''}" id="up-front">
+              <span class="uico">📷</span><span class="utext">${id && w.idFront ? 'صورة محفوظة — اضغط للتغيير' : 'التقط أو ارفع صورة'}</span>
+              <input type="file" accept="image/*" capture="environment" data-side="front">
+            </label>
+            <div class="err"></div>
+          </div>
+          <div class="field" data-f="idBack" style="margin:0">
+            <label>الضهر (خلف)</label>
+            <label class="upload ${id && w.idBack ? 'has' : ''}" id="up-back">
+              <span class="uico">📷</span><span class="utext">${id && w.idBack ? 'صورة محفوظة — اضغط للتغيير' : 'التقط أو ارفع صورة'}</span>
+              <input type="file" accept="image/*" capture="environment" data-side="back">
+            </label>
+            <div class="err"></div>
+          </div>
+        </div>
+        <p class="muted small" style="margin-top:10px">الصور تتحفظ على السيرفر ومحدش يشوفها غيرك.</p>
+      </div>
+
+      <div class="pad">
+        <button class="btn btn-red" type="submit" id="wbtn">${id ? 'حفظ التعديلات' : 'حفظ بيانات العامل'}</button>
+        ${id ? `<button class="btn btn-danger" type="button" id="termbtn" style="margin-top:10px">تم فصله</button>` : ''}
+      </div>
+      <div style="height:24px"></div>
+    </form>
+  </div>`;
+
+  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go('#/workers');
+
+  const photos = { front: null, back: null };
+  app.querySelectorAll('input[type=file]').forEach((input) => {
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const dataUrl = await downscale(file, 1400, 0.82);
+      photos[input.dataset.side] = dataUrl;
+      const box = input.closest('.upload');
+      box.classList.add('has');
+      box.querySelector('.uico')?.remove();
+      let img = box.querySelector('img');
+      if (!img) { img = document.createElement('img'); box.prepend(img); }
+      img.src = dataUrl;
+      const t = box.querySelector('.utext');
+      if (t) t.textContent = 'تم اختيار الصورة — اضغط للتغيير';
+    };
+  });
+
+  const form = document.getElementById('wform');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    form.querySelectorAll('.field').forEach((f) => f.classList.remove('invalid'));
+    const body = Object.fromEntries(new FormData(form).entries());
+    if (photos.front) body.idFront = photos.front;
+    if (photos.back) body.idBack = photos.back;
+    const errs = checkWorker(body);
+    if (!showFieldErrors(form, errs)) {
+      toast(Object.values(errs)[0], true);
+      return;
+    }
+    const btn = document.getElementById('wbtn');
+    btn.disabled = true; btn.textContent = 'جاري الحفظ…';
+    try {
+      if (id) await api('/api/workers/' + id, { method: 'PUT', body });
+      else await api('/api/workers', { method: 'POST', body });
+      toast(id ? 'تم حفظ التعديلات' : 'تم إضافة العامل');
+      go('#/workers');
+    } catch (err) {
+      if (err.field) {
+        const f = form.querySelector(`[data-f="${err.field}"]`);
+        if (f) { f.classList.add('invalid'); const e = f.querySelector('.err'); if (e) e.textContent = err.message; }
+      }
+      toast(err.message, true);
+      btn.disabled = false; btn.textContent = id ? 'حفظ التعديلات' : 'حفظ بيانات العامل';
+    }
+  };
+
+  const term = document.getElementById('termbtn');
+  if (term) term.onclick = () => {
+    confirmSheet('تسجيل فصل العامل؟', `${w.name} هيتشال من قائمة العاملين الحاليين، وسجله وصور بطاقته هتفضل محفوظة وبتظهر للإدارة والبحث بحالة «مفصول».`, async () => {
+      try {
+        await api('/api/workers/' + id + '/terminate', { method: 'POST' });
+        toast('تم تسجيل فصل العامل');
+        go('#/workers');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  };
+}
+
+async function workerDetailView(id) {
+  const { worker: w } = await api('/api/workers/' + id);
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">بيانات العامل</div>
+        <button class="link" style="color:#fff" data-act="edit">تعديل</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="detail-head">
+        <div class="wavatar">${esc(initials(w.name))}</div>
+        <div>
+          <div style="font-size:18px; font-weight:700">${esc(w.name)}</div>
+          <div class="muted small">${esc(w.job)} · ${esc(w.companyName)}</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      ${kv('الرقم القومي', w.nationalId)}
+      ${kv('محل الإقامة', w.residence)}
+      ${kv('عنوان السكن', w.address)}
+      ${kv('الحالة الاجتماعية', w.maritalStatus)}
+      ${kv('رقم الهاتف', w.phone)}
+      ${kv('الشركة', w.companyName)}
+      ${kv('عنوان الشركة', w.companyAddress || '—')}
+      ${kv('الحالة', w.status === 'terminated' ? `مفصول بتاريخ ${fmtDate(w.terminatedAt)}` : 'على رأس العمل')}
+      ${kv('أضيف بواسطة', w.createdBy)}
+      ${kv('تاريخ الإضافة', fmtDate(w.createdAt))}
+    </div>
+    <div class="section-title"><span>بطاقة الرقم القومي</span></div>
+    <div class="card">
+      <div class="id-photos">
+        <div class="id-photo"><img src="/api/workers/${w.id}/photo/front" alt="وجه البطاقة"><span class="tag">الوجه</span></div>
+        <div class="id-photo"><img src="/api/workers/${w.id}/photo/back" alt="ضهر البطاقة"><span class="tag">الضهر</span></div>
+      </div>
+    </div>
+    <div style="height:30px"></div>
+  </div>`;
+  document.querySelector('[data-act="back"]').onclick = () => go('#/workers');
+  document.querySelector('[data-act="edit"]').onclick = () => go('#/worker/' + id + '/edit');
+}
+
+const kv = (k, v) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v || '—')}</span></div>`;
+
+function statusBadges(w) {
+  let out = '';
+  if (w.status === 'terminated') {
+    out += `<span class="badge badge-term">مفصول من ${esc(w.companyName)}${w.terminatedAt ? ' بتاريخ ' + fmtDate(w.terminatedAt) : ''}</span>`;
+  }
+  if (w.previous) {
+    out += `<span class="badge badge-prev">مسجل قبل كده في ${esc((w.previous.companies || []).join('، '))}</span>`;
+  }
+  return out ? `<div class="badges">${out}</div>` : '';
+}
+
+/* ------------------------------ لوحة الإدارة ------------------------------ */
+
+async function adminView() {
+  app.innerHTML = `${topbar('لوحة التحكم', 'كل بيانات الشركات')}<div class="empty">تحميل…</div>`;
+  const data = await api('/api/admin/overview');
+  state.admin = data;
+
+  app.innerHTML = `
+  <div class="screen">
+    ${topbar('لوحة التحكم', 'كل الشركات والعاملين في مكان واحد')}
+    <div class="stats">
+      <div class="stat"><b>${data.stats.workers}</b><span>عامل</span></div>
+      <div class="stat"><b>${data.stats.companies}</b><span>شركة</span></div>
+      <div class="stat"><b>${data.stats.viewers}</b><span>حساب بحث</span></div>
+    </div>
+    <div class="tabs">
+      <button class="tab ${state.tab === 'search' ? 'on' : ''}" data-tab="search">البحث</button>
+      <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
+      <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
+    </div>
+    <div id="admin-body"></div>
+  </div>`;
+
+  document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
+  document.querySelectorAll('[data-tab]').forEach((b) => {
+    b.onclick = () => { state.tab = b.dataset.tab; adminView(); };
+  });
+  const body = document.getElementById('admin-body');
+  if (state.tab === 'search') renderAdminSearch(body);
+  if (state.tab === 'companies') renderCompanies(body, data);
+  if (state.tab === 'accounts') renderAccounts(body, data);
+}
+
+function renderAdminSearch(body) {
+  body.innerHTML = `
+    <div class="pad" style="margin-top:8px">
+      <div class="search light">
+        <span class="ico">🔍</span>
+        <input id="aq" placeholder="اسم / رقم قومي / اسم شركة" value="${esc(state.q)}">
+      </div>
+    </div>
+    <div class="chips" style="margin-top:10px">
+      ${['auto|الكل', 'name|بالاسم', 'nid|بالرقم القومي', 'company|بالشركة'].map((c) => {
+        const [v, label] = c.split('|');
+        return `<button class="chip ${state.by === v ? 'on' : ''}" data-by="${v}">${label}</button>`;
+      }).join('')}
+    </div>
+    <div id="aresults" class="pad" style="margin-top:12px"></div>
+    <div class="pad" style="margin-top:6px"><a class="btn btn-ghost btn-sm" style="display:block;text-align:center;text-decoration:none" href="/api/admin/export.csv" download>تصدير كل البيانات (CSV)</a></div>`;
+
+  const input = document.getElementById('aq');
+  const run = async () => {
+    const q = input.value.trim();
+    state.q = q;
+    const box = document.getElementById('aresults');
+    if (q.length < 3) {
+      box.innerHTML = `<div class="empty"><div class="eico">🔎</div><p>اكتب 3 حروف على الأقل للبحث في كل بيانات الشركات.</p></div>`;
+      return;
+    }
+    box.innerHTML = `<p class="muted small">جاري البحث…</p>`;
+    const res = await api(`/api/search?q=${encodeURIComponent(q)}&by=${state.by}`);
+    box.innerHTML = res.count
+      ? `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
+      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج مطابقة.</p></div>`;
+    box.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => go('#/worker/' + el.dataset.worker); });
+  };
+  input.oninput = () => { clearTimeout(input._t); input._t = setTimeout(run, 260); };
+  body.querySelectorAll('[data-by]').forEach((c) => {
+    c.onclick = () => { state.by = c.dataset.by; body.querySelectorAll('[data-by]').forEach((x) => x.classList.toggle('on', x === c)); run(); };
+  });
+  if (state.q.length >= 3) run();
+}
+
+function adminResultRow(w) {
+  return `
+  <div class="worker" data-worker="${w.id}">
+    <div class="wavatar">${esc(initials(w.name))}</div>
+    <div class="worker-main">
+      <div class="worker-name">${esc(w.name)}</div>
+      <div class="worker-meta">${esc(w.companyName)} · ${esc(w.job)}</div>
+      <div class="worker-meta">${esc(w.companyAddress || '')}</div>
+      <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
+      <div class="worker-meta">الإقامة: ${esc(w.residence || '—')}</div>
+      <div class="worker-meta">السكن: ${esc(w.address || '—')}</div>
+      ${statusBadges(w)}
+    </div>
+    <div class="chev">›</div>
+  </div>`;
+}
+
+function renderCompanies(body, data) {
+  body.innerHTML = `
+    <div class="section-title"><span>الشركات المسجلة</span><span class="count">${data.companies.length}</span></div>
+    <div class="pad">
+      ${data.companies.length ? data.companies.map((c) => `
+        <div class="worker" style="align-items:flex-start">
+          <div class="wavatar">${esc(initials(c.companyName))}</div>
+          <div class="worker-main">
+            <div class="worker-name">${esc(c.companyName)}</div>
+            <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
+            <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}</div>
+            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
+          </div>
+          <div class="badge-role">${c.workerCount} عامل</div>
+        </div>`).join('') : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`}
+    </div>`;
+}
+
+function renderAccounts(body, data) {
+  body.innerHTML = `
+    <div class="section-title"><span>حسابات البحث فقط</span><span class="count">${data.viewers.length}</span></div>
+    <div class="pad">
+      <div class="card" style="margin:0 0 12px">
+        <h3 style="font-size:15px; margin-bottom:10px">إضافة حساب بحث</h3>
+        <form id="vform" novalidate>
+          <div class="field" data-f="name"><label>الاسم</label><input name="name" placeholder="اسم صاحب الحساب"><div class="err"></div></div>
+          <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@example.com"><div class="err"></div></div>
+          <div class="field" data-f="password"><label>كلمة السر</label><input name="password" placeholder="8 حروف على الأقل"><div class="err"></div></div>
+          <button class="btn" type="submit">إنشاء الحساب</button>
+        </form>
+        <p class="muted small" style="margin-top:10px">الحساب ده يشوف الاسم والرقم القومي والشركة والوظيفة فقط — بدون صور أو عناوين أو أرقام هواتف.</p>
+      </div>
+      ${data.viewers.map((v) => `
+        <div class="account">
+          <div class="wavatar">${esc(initials(v.name))}</div>
+          <div class="worker-main">
+            <div class="worker-name">${esc(v.name)}</div>
+            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(v.email)}</div>
+          </div>
+          <button class="switch ${v.active ? 'on' : ''}" data-user="${v.id}" data-active="${v.active}" aria-label="تشغيل/إيقاف"></button>
+        </div>`).join('')}
+    </div>`;
+
+  const form = document.getElementById('vform');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    form.querySelectorAll('.field').forEach((f) => f.classList.remove('invalid'));
+    try {
+      await api('/api/admin/users', { method: 'POST', body: Object.fromEntries(new FormData(form).entries()) });
+      toast('تم إنشاء حساب البحث');
+      adminView();
+    } catch (err) {
+      if (err.field) {
+        const f = form.querySelector(`[data-f="${err.field}"]`);
+        if (f) { f.classList.add('invalid'); f.querySelector('.err').textContent = err.message; }
+      }
+      toast(err.message, true);
+    }
+  };
+
+  body.querySelectorAll('.switch').forEach((sw) => {
+    sw.onclick = async () => {
+      const active = sw.dataset.active !== 'true';
+      await api('/api/admin/users/' + sw.dataset.user, { method: 'PATCH', body: { active } });
+      sw.dataset.active = String(active);
+      sw.classList.toggle('on', active);
+      toast(active ? 'تم تشغيل الحساب' : 'تم إيقاف الحساب');
+    };
+  });
+}
+
+/* ------------------------------ حساب البحث فقط ------------------------------ */
+
+function viewerView() {
+  app.innerHTML = `
+  <div class="screen">
+    ${topbar('بحث العاملين', 'حساب بحث فقط')}
+    <div class="pad" style="margin-top:14px">
+      <div class="search light">
+        <span class="ico">🔍</span>
+        <input id="vq" placeholder="اكتب الاسم أو الرقم القومي" value="${esc(state.q)}">
+      </div>
+      <p class="muted small" style="margin-top:8px">النتائج تعرض الاسم والرقم القومي والشركة والوظيفة فقط.</p>
+      <div id="vresults" style="margin-top:14px">
+        <div class="empty"><div class="eico">🔎</div><p>ابحث بالاسم أو الرقم القومي.</p></div>
+      </div>
+    </div>
+  </div>`;
+
+  document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
+  const input = document.getElementById('vq');
+  const run = async () => {
+    const q = input.value.trim();
+    state.q = q;
+    const box = document.getElementById('vresults');
+    if (q.length < 3) { box.innerHTML = `<div class="empty"><div class="eico">🔎</div><p>اكتب 3 حروف على الأقل.</p></div>`; return; }
+    const res = await api('/api/search?q=' + encodeURIComponent(q));
+    box.innerHTML = res.count
+      ? res.results.map((w) => `
+        <div class="worker">
+          <div class="wavatar">${esc(initials(w.name))}</div>
+          <div class="worker-main">
+            <div class="worker-name">${esc(w.name)}</div>
+            <div class="worker-meta">${esc(w.companyName)} · ${esc(w.job)}</div>
+            <div class="worker-meta">${esc(w.companyAddress || '')}</div>
+            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
+            ${statusBadges(w)}
+          </div>
+        </div>`).join('')
+      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج.</p></div>`;
+  };
+  input.oninput = () => { clearTimeout(input._t); input._t = setTimeout(run, 260); };
+}
+
+/* ------------------------------ عناصر مساعدة ------------------------------ */
+
+function accountSheet() {
+  const u = state.user;
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `
+    <div class="sheet">
+      <h3>${esc(u.name)}</h3>
+      <p>${esc(u.email)}${u.companyName ? ' · ' + esc(u.companyName) : ''}</p>
+      <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : 'مسؤول شركة'}</div>
+      <div style="height:16px"></div>
+      <button class="btn btn-ghost" data-a="close">إغلاق</button>
+      <button class="btn btn-danger" data-a="logout" style="margin-top:10px">تسجيل الخروج</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
+  wrap.querySelector('[data-a="logout"]').onclick = async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    state.user = null; state.q = '';
+    wrap.remove();
+    go('#/login');
+  };
+}
+
+function confirmSheet(title, text, onYes) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `
+    <div class="sheet">
+      <h3>${esc(title)}</h3>
+      <p>${esc(text)}</p>
+      <button class="btn btn-danger" data-a="yes">نعم، احذف</button>
+      <button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
+  wrap.querySelector('[data-a="yes"]').onclick = async () => { wrap.remove(); await onYes(); };
+}
+
+/* تصغير الصورة قبل الرفع */
+function downscale(file, maxSide, quality) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const reader = new FileReader();
+    reader.onload = () => { img.src = reader.result; };
+    reader.onerror = reject;
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+/* ------------------------------ التوجيه ------------------------------ */
+
+function homeRoute(user) {
+  if (user.role === 'admin') return '#/admin';
+  if (user.role === 'viewer') return '#/search';
+  return '#/workers';
+}
+
+async function router() {
+  const hash = location.hash || '#/login';
+  if (!state.user) {
+    const { user } = await api('/api/me').catch(() => ({ user: null }));
+    state.user = user;
+  }
+  if (!state.user) {
+    if (hash === '#/register') return registerView();
+    return loginView();
+  }
+  const parts = hash.replace(/^#\//, '').split('/');
+  try {
+    if (parts[0] === 'workers' && state.user.role === 'manager') return workersView();
+    if (parts[0] === 'worker' && parts[1] === 'new' && state.user.role === 'manager') return workerFormView(null);
+    if (parts[0] === 'worker' && parts[2] === 'edit' && state.user.role === 'manager') return workerFormView(parts[1]);
+    if (parts[0] === 'worker' && parts[1]) return workerDetailView(parts[1]);
+    if (parts[0] === 'admin' && state.user.role === 'admin') return adminView();
+    if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();
+  } catch (err) {
+    if (err.status === 401) { state.user = null; return loginView(); }
+    app.innerHTML = `<div class="empty"><div class="eico">⚠️</div><p>${esc(err.message)}</p></div>`;
+    return;
+  }
+  go(homeRoute(state.user));
+}
+
+window.addEventListener('hashchange', router);
+router();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

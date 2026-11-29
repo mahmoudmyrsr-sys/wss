@@ -1,0 +1,13 @@
+{
+  "name": "workers-registry",
+  "version": "1.0.0",
+  "description": "سجل العاملين - تطبيق ويب (PWA) لإدارة بيانات العاملين في الشركات",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "private": true
+}
