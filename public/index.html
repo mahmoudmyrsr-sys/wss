@@ -13,8 +13,27 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="WSS">
 <link rel="stylesheet" href="/styles.css">
+<style>
+#splash{position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at 50% 42%,#18416a 0%,#0b2239 62%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .35s ease,visibility .35s}
+#splash.out{opacity:0;visibility:hidden;pointer-events:none}
+#splash img{width:132px;height:132px;object-fit:contain;opacity:0;transform:scale(.6);animation:spIn .7s cubic-bezier(.2,.9,.25,1.2) .1s forwards;filter:drop-shadow(0 10px 28px rgba(0,0,0,.45))}
+#splash .ring{position:absolute;width:132px;height:132px;border-radius:50%;border:2px solid rgba(215,38,61,.7);opacity:0;animation:spRing 1.1s ease-out .35s forwards}
+#splash .nm{margin-top:22px;color:#fff;font:800 30px/1 system-ui,sans-serif;letter-spacing:6px;opacity:0;transform:translateY(10px);animation:spUp .5s ease .6s forwards}
+#splash .sub{margin-top:8px;color:#b9c7d6;font:15px/1.4 system-ui,sans-serif;opacity:0;transform:translateY(10px);animation:spUp .5s ease .8s forwards}
+#splash .bar{margin-top:18px;height:3px;width:0;border-radius:3px;background:#d7263d;animation:spBar .7s ease .9s forwards}
+@keyframes spIn{to{opacity:1;transform:scale(1)}}
+@keyframes spRing{0%{opacity:.9;transform:scale(.9)}100%{opacity:0;transform:scale(2.1)}}
+@keyframes spUp{to{opacity:1;transform:none}}
+@keyframes spBar{to{width:84px}}
+@media (prefers-reduced-motion:reduce){#splash *{animation-duration:.01s!important;animation-delay:0s!important}}
+</style>
+
 </head>
 <body>
+<div id="splash" aria-hidden="true"><div class="ring"></div><img src="/icons/logo.png" alt=""><div class="nm">WSS</div><div class="sub">سجل العاملين</div><div class="bar"></div></div>
+<script>(function(){var sp=document.getElementById('splash');try{if(sessionStorage.getItem('wss_splash')){sp.remove();return}sessionStorage.setItem('wss_splash','1')}catch(e){}
+var done=false;function hide(){if(done)return;done=true;sp.classList.add('out');setTimeout(function(){sp.remove()},400)}
+sp.addEventListener('click',hide);setTimeout(hide,1700)})();</script>
 <div id="app" class="app">
   <div class="boot">
     <img class="boot-mark" src="/icons/logo.png" alt="WSS">
