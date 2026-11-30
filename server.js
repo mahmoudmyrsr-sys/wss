@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const push = require('./push');
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
@@ -493,6 +494,49 @@ async function handleApi(req, res, url) {
   }
 
   /* ---------- لوحة التحكم (أنت) ---------- */
+
+  /* ---------- الإشعارات ---------- */
+  if (pathname === '/api/push/key' && method === 'GET') return sendJson(res, 200, { key: VAPID.publicKey });
+  if (pathname === '/api/push/subscribe' && method === 'POST') {
+    const body = await readBody(req);
+    const sub = body && body.subscription;
+    if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !sub.keys.p256dh || !sub.keys.auth || sub.endpoint.length > 600) return fail(res, 400, 'اشتراك غير صالح');
+    db.push.subs = db.push.subs.filter((x) => x.endpoint !== sub.endpoint);
+    db.push.subs.push({ id: uid(), userId: session.id, endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) }, createdAt: new Date().toISOString() });
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+    const body = await readBody(req);
+    db.push.subs = db.push.subs.filter((x) => !(x.endpoint === body.endpoint && x.userId === session.id));
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (pathname === '/api/announcements' && method === 'GET') {
+    return sendJson(res, 200, { items: session.role === 'admin' ? db.announcements.slice(-30).reverse() : announcementsFor(session) });
+  }
+  if (pathname === '/api/admin/announce' && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const body = await readBody(req);
+    const title = clean(body.title, 60);
+    const text = clean(body.body, 300);
+    const audience = AUDIENCES[body.audience] ? body.audience : null;
+    if (title.length < 2) return fail(res, 400, 'اكتب عنوان الإشعار', 'title');
+    if (text.length < 2) return fail(res, 400, 'اكتب نص الإشعار', 'body');
+    if (!audience) return fail(res, 400, 'اختار مين يوصله الإشعار', 'audience');
+    const users = db.users.filter((u) => AUDIENCES[audience].includes(u.role) && u.active !== false);
+    const ids = new Set(users.map((u) => u.id));
+    const subs = db.push.subs.filter((x) => ids.has(x.userId));
+    const a = { id: uid(), title, body: text, audience, createdAt: new Date().toISOString(), by: session.id, users: users.length, devices: subs.length, sent: 0, failed: 0 };
+    db.announcements.push(a);
+    const results = await Promise.all(subs.map((sub) => push.sendPush(VAPID, sub, { id: a.id, title, body: text, url: '/' }, 'mailto:admin@registry.local').then((r) => ({ sub, r }))));
+    const dead = new Set();
+    for (const { sub, r } of results) { if (r.ok) a.sent++; else { a.failed++; if (r.status === 404 || r.status === 410) dead.add(sub.endpoint); } }
+    if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
+    saveDbNow();
+    return sendJson(res, 201, { announcement: a });
+  }
+
   if (pathname === '/api/admin/overview' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
     const companies = db.users.filter((u) => u.role === 'manager');
@@ -744,6 +788,15 @@ function seedDemo() {
 }
 
 seedDemo();
+db.push = db.push || { subs: [] };
+db.announcements = db.announcements || [];
+const VAPID = push.loadVapid(DATA_DIR);
+
+const AUDIENCES = { all: ['manager', 'viewer'], managers: ['manager'], viewers: ['viewer'] };
+function announcementsFor(user) {
+  return (db.announcements || []).filter((a) => (AUDIENCES[a.audience] || []).includes(user.role)).slice(-10).reverse()
+    .map((a) => ({ id: a.id, title: a.title, body: a.body, createdAt: a.createdAt }));
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);

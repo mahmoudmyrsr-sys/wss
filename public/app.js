@@ -536,6 +536,7 @@ async function adminView() {
       <button class="tab ${state.tab === 'search' ? 'on' : ''}" data-tab="search">البحث</button>
       <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
+      <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
     </div>
     <div id="admin-body"></div>
   </div>`;
@@ -548,6 +549,7 @@ async function adminView() {
   if (state.tab === 'search') renderAdminSearch(body);
   if (state.tab === 'companies') renderCompanies(body, data);
   if (state.tab === 'accounts') renderAccounts(body, data);
+  if (state.tab === 'notify') renderNotify(body);
 }
 
 function renderAdminSearch(body) {
@@ -751,11 +753,13 @@ function accountSheet() {
       <h3>${esc(u.name)}</h3>
       <p>${esc(u.email)}${u.companyName ? ' · ' + esc(u.companyName) : ''}</p>
       <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : 'مسؤول شركة'}</div>
+      ${u.role === 'admin' ? '' : '<div id="push-box" style="margin-top:14px"></div>'}
       <div style="height:16px"></div>
       <button class="btn btn-ghost" data-a="close">إغلاق</button>
       <button class="btn btn-danger" data-a="logout" style="margin-top:10px">تسجيل الخروج</button>
     </div>`;
   document.body.appendChild(wrap);
+  pushBox(wrap.querySelector('#push-box'));
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
   wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
   wrap.querySelector('[data-a="logout"]').onclick = async () => {
@@ -766,14 +770,14 @@ function accountSheet() {
   };
 }
 
-function confirmSheet(title, text, onYes) {
+function confirmSheet(title, text, onYes, yesLabel) {
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
   wrap.innerHTML = `
     <div class="sheet">
       <h3>${esc(title)}</h3>
       <p>${esc(text)}</p>
-      <button class="btn btn-danger" data-a="yes">نعم، احذف</button>
+      <button class="btn btn-danger" data-a="yes">${esc(yesLabel || 'نعم، احذف')}</button>
       <button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button>
     </div>`;
   document.body.appendChild(wrap);
@@ -819,6 +823,7 @@ async function router() {
     if (hash === '#/register') return registerView();
     return loginView();
   }
+  showAnnouncement();
   const parts = hash.replace(/^#\//, '').split('/');
   try {
     if (parts[0] === 'workers' && state.user.role === 'manager') return workersView();
@@ -878,4 +883,89 @@ function openPhotoViewer(items, start) {
   ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up);
   ov.addEventListener('wheel', (e) => { e.preventDefault(); scale = Math.min(8, Math.max(1, scale * (e.deltaY < 0 ? 1.15 : 0.87))); apply(); }, { passive: false });
   show(idx);
+}
+
+
+/* ===== الإشعارات ===== */
+const inApk = /WSSApp\//.test(navigator.userAgent);
+const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+async function pushEnable() {
+  const reg = await navigator.serviceWorker.ready;
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('الإشعارات اتمنعت من إعدادات الموبايل أو المتصفح');
+  const { key } = await api('/api/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)) });
+  await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+}
+
+async function pushBox(box) {
+  if (!box) return;
+  if (inApk) {
+    box.innerHTML = '<div class="muted small">الإشعارات شغالة من التطبيق. لو مش بتوصلك، افتح إعدادات الموبايل &gt; التطبيقات &gt; WSS &gt; الإشعارات وفعّلها.</div><button class="btn btn-ghost" id="pb-apk" style="margin-top:8px">تفعيل الإشعارات</button>';
+    box.querySelector('#pb-apk').onclick = () => { try { WSSApp.enableNotifications(); } catch (e) { toast('حدّث التطبيق لآخر نسخة', true); } };
+    return;
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    box.innerHTML = '<div class="muted small">' + (isIos && !isStandalone ? 'على الآيفون: من Safari اضغط مشاركة ثم Add to Home Screen، وافتح البرنامج من الأيقونة، وبعدين فعّل الإشعارات من هنا. (محتاج iOS 16.4 أو أحدث)' : 'المتصفح ده مش بيدعم الإشعارات.') + '</div>';
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready.catch(() => null);
+  const sub = reg ? await reg.pushManager.getSubscription() : null;
+  const on = Notification.permission === 'granted' && sub;
+  box.innerHTML = on
+    ? '<div class="muted small" style="color:#0f8a5f">الإشعارات شغالة على الجهاز ده ✓</div><button class="btn btn-ghost" id="pb-off" style="margin-top:8px">إيقاف الإشعارات</button>'
+    : '<button class="btn btn-red" id="pb-on">تفعيل الإشعارات</button><div class="muted small" style="margin-top:6px">عشان توصلك رسائل الإدارة حتى لو البرنامج مقفول.</div>';
+  const bOn = box.querySelector('#pb-on'), bOff = box.querySelector('#pb-off');
+  if (bOn) bOn.onclick = async () => { try { await pushEnable(); toast('تم تفعيل الإشعارات'); pushBox(box); } catch (e) { toast(e.message || 'مقدرتش أفعّل الإشعارات', true); } };
+  if (bOff) bOff.onclick = async () => { try { await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }); await sub.unsubscribe(); toast('اتوقفت الإشعارات'); pushBox(box); } catch (e) { toast('حصل خطأ', true); } };
+}
+
+async function showAnnouncement() {
+  if (!state.user || state.user.role === 'admin') return;
+  try {
+    const { items } = await api('/api/announcements');
+    const a = items && items[0];
+    if (!a || localStorage.getItem('wss_seen_ann') === a.id) return;
+    document.getElementById('ann-bar')?.remove();
+    const bar = document.createElement('div');
+    bar.id = 'ann-bar';
+    bar.style.cssText = 'position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;z-index:9000;background:#0b2239;color:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.3);display:flex;gap:10px;align-items:flex-start;border-right:4px solid #d7263d';
+    bar.innerHTML = '<div style="flex:1"><div style="font-weight:800;margin-bottom:3px"></div><div style="font-size:14px;line-height:1.6;color:#d6e0ea"></div></div><button aria-label="إغلاق" style="background:none;border:0;color:#fff;font-size:20px;padding:0 4px">✕</button>';
+    bar.children[0].children[0].textContent = a.title; bar.children[0].children[1].textContent = a.body;
+    bar.querySelector('button').onclick = () => { localStorage.setItem('wss_seen_ann', a.id); bar.remove(); };
+    document.body.appendChild(bar);
+  } catch (e) { /* مش مهم */ }
+}
+
+function renderNotify(body) {
+  body.innerHTML = `
+    <div class="pad" style="margin-top:10px">
+      <div class="card" style="padding:14px">
+        <h3 style="margin:0 0 10px;font-size:16px">إرسال إشعار</h3>
+        <div class="field"><label>العنوان</label><input id="nt" maxlength="60" placeholder="مثال: تنبيه مهم"></div>
+        <div class="field"><label>الرسالة</label><textarea id="nb" maxlength="300" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:12px;font:inherit" placeholder="اكتب الرسالة هنا"></textarea></div>
+        <div class="field"><label>يوصل لمين</label>
+          <select id="na" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff"><option value="all">كل المستخدمين</option><option value="managers">الشركات فقط</option><option value="viewers">حسابات البحث فقط</option></select></div>
+        <button class="btn btn-red" id="nsend">إرسال</button>
+        <div class="muted small" style="margin-top:8px">بيوصل كإشعار على الأجهزة اللي فعّلت الإشعارات، وكشريط جوه البرنامج لما يفتحوه.</div>
+      </div>
+      <div class="section-title" style="margin-top:16px"><span>آخر الإشعارات</span></div>
+      <div id="nhist"></div>
+    </div>`;
+  const aud = { all: 'الكل', managers: 'الشركات', viewers: 'حسابات البحث' };
+  const loadHist = async () => {
+    const { items } = await api('/api/announcements');
+    document.getElementById('nhist').innerHTML = items.length ? items.map((a) => `<div class="card" style="padding:12px;margin-bottom:8px"><b>${esc(a.title)}</b><div class="muted small" style="margin:4px 0">${esc(a.body)}</div><div class="muted small">${aud[a.audience] || ''} · وصل ${a.sent} من ${a.devices} جهاز · ${a.users} حساب · ${fmtDate(a.createdAt)}</div></div>`).join('') : '<div class="empty">لسه ما بعتش إشعارات</div>';
+  };
+  loadHist();
+  document.getElementById('nsend').onclick = () => {
+    const title = document.getElementById('nt').value.trim(), text = document.getElementById('nb').value.trim(), audience = document.getElementById('na').value;
+    if (title.length < 2 || text.length < 2) return toast('اكتب العنوان والرسالة', true);
+    confirmSheet('إرسال الإشعار؟', 'هيوصل لـ ' + aud[audience] + ' دلوقتي.', async () => {
+      try { const { announcement: a } = await api('/api/admin/announce', { method: 'POST', body: { title, body: text, audience } }); toast(`اتبعت: ${a.sent} جهاز من ${a.devices}`); document.getElementById('nt').value = ''; document.getElementById('nb').value = ''; loadHist(); } catch (e) { toast(e.message, true); }
+    }, 'نعم، ابعت');
+  };
 }
