@@ -346,6 +346,30 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { user: publicUser(session) });
   }
 
+  /* ---------- نسخ احتياطي: قراءة فقط، بتوكن سري (SYNC_TOKEN) ---------- */
+  if (pathname.startsWith('/api/sync/')) {
+    const tok = process.env.SYNC_TOKEN || '';
+    const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const okTok = tok.length >= 32 && given.length === tok.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(tok));
+    if (!okTok) return fail(res, 401, 'غير مصرح');
+    if (method !== 'GET') return fail(res, 405, 'قراءة فقط');
+    if (pathname === '/api/sync/manifest') {
+      const companies = Object.fromEntries(db.users.filter((u) => u.role === 'manager').map((u) => [u.id, u]));
+      return sendJson(res, 200, { generatedAt: new Date().toISOString(), workers: db.workers.map((w) => {
+        const c = companies[w.companyId] || {};
+        const rec = Object.assign({}, w); delete rec.idFront; delete rec.idBack;
+        return { id: w.id, updatedAt: w.updatedAt || w.createdAt, record: rec, owner: { name: c.name || '', phone: c.phone || '', email: c.email || '' }, front: w.idFront ? path.basename(w.idFront) : null, back: w.idBack ? path.basename(w.idBack) : null };
+      }) });
+    }
+    const sp = /^\/api\/sync\/photo\/([A-Za-z0-9._-]+)$/.exec(pathname);
+    if (sp) {
+      const abs = path.join(UPLOAD_DIR, path.basename(sp[1]));
+      try { const data = await fsp.readFile(abs); res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'image/jpeg', 'cache-control': 'no-store' }); return res.end(data); }
+      catch { return fail(res, 404, 'غير موجود'); }
+    }
+    return fail(res, 404, 'غير موجود');
+  }
+
   if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
 
   /* ---------- العاملين (مسؤول الشركة) ---------- */
