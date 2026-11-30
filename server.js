@@ -295,12 +295,13 @@ function workerForManager(w) {
   return { ...w };
 }
 
+// حساب البحث يشوف كل بيانات العامل وصور البطاقة، ما عدا رقم الهاتف (مبيتبعتش أبداً لحسابات البحث)
 function workerForViewer(w) {
-  return {
-    id: w.id, name: w.name, nationalId: w.nationalId, companyName: w.companyName, companyAddress: w.companyAddress || '', job: w.job,
-    status: w.status || 'active', terminatedAt: w.terminatedAt || null, previous: w.previous || null,
-    searchCardExpiry: w.searchCardExpiry || null
-  };
+  const o = { ...w };
+  delete o.phone; delete o.idFront; delete o.idBack; delete o.companyId; delete o.searchCardUpdatedBy;
+  o.status = w.status || 'active';
+  o.hasPhotos = !!(w.idFront && w.idBack);
+  return o;
 }
 
 // تسجيل سابق بنفس الرقم القومي في شركة تانية
@@ -500,10 +501,10 @@ async function handleApi(req, res, url) {
   if (workerMatch) {
     const worker = db.workers.find((w) => w.id === workerMatch[1]);
     if (!worker) return fail(res, 404, 'العامل غير موجود');
-    const allowed = session.role === 'admin' || (session.role === 'manager' && worker.companyId === session.id);
+    const allowed = session.role === 'admin' || (session.role === 'manager' && worker.companyId === session.id) || (session.role === 'viewer' && method === 'GET');
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف السجل ده');
 
-    if (method === 'GET') return sendJson(res, 200, { worker });
+    if (method === 'GET') return sendJson(res, 200, { worker: session.role === 'viewer' ? workerForViewer(withPrevious(worker)) : worker });
     if (method === 'DELETE') {
       if (session.role !== 'admin') return fail(res, 403, 'الحذف النهائي متاح للإدارة فقط');
       db.workers = db.workers.filter((w) => w.id !== worker.id);
@@ -551,7 +552,7 @@ async function handleApi(req, res, url) {
   if (photoMatch && method === 'GET') {
     const worker = db.workers.find((w) => w.id === photoMatch[1]);
     if (!worker) return fail(res, 404, 'غير موجود');
-    const allowed = session.role === 'admin' || (session.role === 'manager' && worker.companyId === session.id);
+    const allowed = session.role === 'admin' || session.role === 'viewer' || (session.role === 'manager' && worker.companyId === session.id);
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const file = photoMatch[2] === 'front' ? worker.idFront : worker.idBack;
     if (!file) return fail(res, 404, 'الصورة غير موجودة');

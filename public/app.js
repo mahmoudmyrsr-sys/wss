@@ -401,7 +401,7 @@ async function workerDetailView(id) {
       <div class="topbar-row">
         <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
         <div class="brand-title">بيانات العامل</div>
-        <button class="link" style="color:#fff" data-act="edit">تعديل</button>
+        ${state.user.role === 'viewer' ? '<span style="width:50px"></span>' : '<button class="link" style="color:#fff" data-act="edit">تعديل</button>'}
       </div>
     </div>
     <div class="card">
@@ -417,7 +417,7 @@ async function workerDetailView(id) {
       ${kv('محل الإقامة', w.residence)}
       ${kv('عنوان السكن', w.address)}
       ${kv('الحالة الاجتماعية', w.maritalStatus)}
-      ${kv('رقم الهاتف', w.phone)}
+      ${state.user.role === 'viewer' ? '' : kv('رقم الهاتف', w.phone)}
       ${kv('الشركة', w.companyName)}
       ${kv('عنوان الشركة', w.companyAddress || '—')}
       ${kv('الحالة', w.status === 'terminated' ? `مفصول بتاريخ ${fmtDate(w.terminatedAt)}` : 'على رأس العمل')}
@@ -434,8 +434,8 @@ async function workerDetailView(id) {
     </div>
     <div style="height:30px"></div>
   </div>`;
-  document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : '#/workers');
-  document.querySelector('[data-act="edit"]').onclick = () => go('#/worker/' + id + '/edit');
+  document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers');
+  const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
   document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
   const sv = document.getElementById('scSave');
   if (sv) sv.onclick = async () => { try { await saveCard(id, document.getElementById('scExp').value); workerDetailView(id); } catch (e) { toast(e.message, true); } };
@@ -809,7 +809,7 @@ function viewerView() {
         <span class="ico">🔍</span>
         <input id="vq" placeholder="اكتب الاسم أو الرقم القومي" value="${esc(state.q)}">
       </div>
-      <p class="muted small" style="margin-top:8px">النتائج تعرض الاسم والرقم القومي والشركة والوظيفة وحالة كارنيه البحث فقط.</p>
+      <p class="muted small" style="margin-top:8px">اضغط على العامل لعرض كل بياناته وصور البطاقة (بدون رقم الهاتف).</p>
       <div id="vresults" style="margin-top:14px">
         <div class="empty"><div class="eico">🔎</div><p>ابحث بالاسم أو الرقم القومي.</p></div>
       </div>
@@ -826,7 +826,7 @@ function viewerView() {
     const res = await api('/api/search?q=' + encodeURIComponent(q));
     box.innerHTML = res.count
       ? res.results.map((w) => `
-        <div class="worker">
+        <div class="worker" data-open="${w.id}" style="cursor:pointer">
           <div class="wavatar">${esc(initials(w.name))}</div>
           <div class="worker-main">
             <div class="worker-name">${esc(w.name)}</div>
@@ -839,6 +839,7 @@ function viewerView() {
           </div>
         </div>`).join('')
       : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج.</p></div>`;
+    box.querySelectorAll('[data-open]').forEach((el) => { el.onclick = (ev) => { if (ev.target.closest('.scard')) return; go('#/worker/' + el.dataset.open); }; });
     box.querySelectorAll('[data-cardsave]').forEach((b) => {
       b.onclick = async () => {
         const id = b.dataset.cardsave;
