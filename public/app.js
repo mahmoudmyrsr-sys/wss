@@ -77,12 +77,12 @@ function loginView() {
 
     <div class="card auth-card">
       <h2 style="font-size:18px; margin-bottom:4px">تسجيل الدخول</h2>
-      <p class="muted small" style="margin-bottom:16px">ادخل بالإيميل وكلمة السر</p>
+      <p class="muted small" style="margin-bottom:16px">ادخل بالإيميل أو رقم الموبايل أو الرقم القومي</p>
       <form id="login-form" novalidate>
         <div class="field" data-f="email">
-          <label for="lg-email">البريد الإلكتروني</label>
-          <input id="lg-email" name="email" type="email" inputmode="email" dir="ltr" placeholder="name@company.com" autocomplete="username">
-          <div class="err">اكتب إيميل صحيح</div>
+          <label for="lg-email">الإيميل أو الموبايل أو الرقم القومي</label>
+          <input id="lg-email" name="email" type="text" dir="ltr" placeholder="name@company.com أو 01012345678" autocomplete="username">
+          <div class="err">اكتب بيانات الدخول</div>
         </div>
         <div class="field" data-f="password">
           <label for="lg-pass">كلمة السر</label>
@@ -92,6 +92,7 @@ function loginView() {
         <button class="btn btn-red" type="submit" id="lg-btn">دخول</button>
       </form>
       <div class="divider"></div>
+      <button class="btn btn-ghost" data-act="to-forgot" style="margin-bottom:10px">نسيت كلمة السر أو الإيميل؟</button>
       <button class="btn btn-ghost" data-act="to-register">تسجيل شركة جديدة</button>
     </div>
 
@@ -101,6 +102,7 @@ function loginView() {
   </div>`;
 
   document.querySelector('[data-act="to-register"]').onclick = () => go('#/register');
+  document.querySelector('[data-act="to-forgot"]').onclick = () => go('#/forgot');
   const form = document.getElementById('login-form');
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -110,7 +112,7 @@ function loginView() {
     try {
       const { user } = await api('/api/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
       state.user = user;
-      go(homeRoute(user));
+      go(user.mustChange ? '#/password' : homeRoute(user));
     } catch (err) {
       toast(err.message, true);
       btn.disabled = false; btn.textContent = 'دخول';
@@ -521,6 +523,105 @@ function statusBadges(w) {
 
 /* ------------------------------ لوحة الإدارة ------------------------------ */
 
+
+function forgotView() {
+  app.innerHTML = `
+  <div class="screen">
+    <div class="auth-hero"><img class="auth-logo" src="/icons/logo.png" alt="WSS"><h1 class="auth-name">WSS</h1></div>
+    <div class="card auth-card">
+      <h2 style="font-size:18px; margin-bottom:4px">نسيت كلمة السر أو الإيميل؟</h2>
+      <p class="muted small" style="margin-bottom:12px;line-height:1.8">اكتب رقم موبايلك المسجل في الشركة، وهيوصل طلبك لإدارة السجل. هيتواصلوا معاك ويدوك كلمة سر مؤقتة وتغيّرها بعد الدخول.<br>ولو نسيت الإيميل بس: تقدر تدخل برقم الموبايل أو الرقم القومي بدل الإيميل.</p>
+      <form id="fg-form" novalidate>
+        <div class="field" data-f="phone"><label>رقم الموبايل (المسجل)</label><input name="phone" inputmode="numeric" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
+        <div class="field" data-f="nationalId"><label>الرقم القومي (اختياري، يساعدنا نتأكد)</label><input name="nationalId" inputmode="numeric" dir="ltr" placeholder="14 رقم"><div class="err"></div></div>
+        <div class="field" data-f="name"><label>الاسم أو اسم الشركة (اختياري)</label><input name="name"><div class="err"></div></div>
+        <button class="btn btn-red" type="submit" id="fg-btn">إرسال الطلب للإدارة</button>
+      </form>
+      <div class="divider"></div>
+      <button class="btn btn-ghost" data-act="back">رجوع لتسجيل الدخول</button>
+    </div>
+  </div>`;
+  document.querySelector('[data-act="back"]').onclick = () => go('#/login');
+  const form = document.getElementById('fg-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form); const btn = document.getElementById('fg-btn');
+    btn.disabled = true;
+    try {
+      await api('/api/auth/forgot', { method: 'POST', body: { phone: fd.get('phone'), nationalId: fd.get('nationalId'), name: fd.get('name') } });
+      form.innerHTML = '<div class="empty"><div class="eico">✅</div><p style="line-height:1.8">وصل طلبك للإدارة.<br>هيتواصلوا معاك على الموبايل اللي كتبته ويدوك كلمة سر مؤقتة.</p></div>';
+    } catch (err) {
+      if (err.field) showFieldErrors(form, { [err.field]: err.message }); else toast(err.message, true);
+      btn.disabled = false;
+    }
+  };
+}
+
+function passwordView() {
+  const forced = state.user && state.user.mustChange;
+  app.innerHTML = `
+  <div class="screen">
+    <div class="auth-hero"><img class="auth-logo" src="/icons/logo.png" alt="WSS"><h1 class="auth-name">WSS</h1></div>
+    <div class="card auth-card">
+      <h2 style="font-size:18px; margin-bottom:4px">${forced ? 'غيّر كلمة السر المؤقتة' : 'تغيير كلمة السر'}</h2>
+      <p class="muted small" style="margin-bottom:12px">${forced ? 'دخلت بكلمة سر مؤقتة. اختار كلمة سر جديدة خاصة بيك (8 حروف أو أرقام على الأقل) عشان تكمل.' : 'اكتب كلمة السر الحالية ثم الجديدة.'}</p>
+      <form id="pw-form" novalidate>
+        <div class="field" data-f="current"><label>${forced ? 'كلمة السر المؤقتة' : 'كلمة السر الحالية'}</label><input name="current" type="password" autocomplete="current-password"><div class="err"></div></div>
+        <div class="field" data-f="password"><label>كلمة السر الجديدة</label><input name="password" type="password" autocomplete="new-password"><div class="err"></div></div>
+        <button class="btn btn-red" type="submit" id="pw-btn">حفظ</button>
+      </form>
+      ${forced ? '' : '<div class="divider"></div><button class="btn btn-ghost" data-act="back">رجوع</button>'}
+    </div>
+  </div>`;
+  const back = document.querySelector('[data-act="back"]'); if (back) back.onclick = () => go(homeRoute(state.user));
+  const form = document.getElementById('pw-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form); const btn = document.getElementById('pw-btn'); btn.disabled = true;
+    try {
+      const { user } = await api('/api/auth/change-password', { method: 'POST', body: { current: fd.get('current'), password: fd.get('password') } });
+      state.user = user; toast('تم تغيير كلمة السر');
+      go(homeRoute(user));
+    } catch (err) {
+      if (err.field) showFieldErrors(form, { [err.field]: err.message }); else toast(err.message, true);
+      btn.disabled = false;
+    }
+  };
+}
+
+async function resetFor(userId, who) {
+  confirmSheet('إصدار كلمة سر مؤقتة', `هتتغيّر كلمة سر ${who} فورًا وهيتخرج من أي جهاز. تكمل؟`, async () => {
+    try {
+      const r = await api(`/api/admin/users/${userId}/reset-password`, { method: 'POST' });
+      const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+      wrap.innerHTML = `<div class="sheet"><h3>كلمة السر المؤقتة</h3>
+        <p>${esc(r.name)}${r.companyName ? ' · ' + esc(r.companyName) : ''}</p>
+        <div style="font-size:30px;letter-spacing:4px;font-weight:700;text-align:center;direction:ltr;margin:14px 0;user-select:all" id="tmp-pw">${esc(r.tempPassword)}</div>
+        <p class="muted small" style="line-height:1.8">اتبعتها له بنفسك (واتساب أو مكالمة). بتظهر مرة واحدة بس. هيدخل بيها بالإيميل <b dir="ltr">${esc(r.email)}</b> أو بالموبايل، وبعدين هيتطلب منه يغيّرها.</p>
+        <button class="btn btn-ghost" data-a="copy" style="margin-top:10px">نسخ</button>
+        <button class="btn" data-a="close" style="margin-top:10px">تم</button></div>`;
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-a="copy"]').onclick = () => { try { navigator.clipboard.writeText(r.tempPassword); toast('اتنسخت'); } catch { toast('انسخها يدويًا', true); } };
+      wrap.querySelector('[data-a="close"]').onclick = () => { wrap.remove(); adminView(); };
+    } catch (err) { toast(err.message, true); }
+  }, 'إصدار');
+}
+
+async function renderResets(body) {
+  body.innerHTML = '<div class="empty">تحميل…</div>';
+  const { items } = await api('/api/admin/resets');
+  body.innerHTML = `<div class="section-title"><span>طلبات نسيان كلمة السر</span><span class="count">${items.length}</span></div><div class="pad">${items.length ? items.map((r) => `
+    <div class="card" style="padding:12px;margin-bottom:10px">
+      ${r.matched ? `<b>${esc(r.user.companyName)}</b><div class="muted small">${esc(r.user.name)} · ${esc(r.user.phone)}</div><div class="muted small" dir="ltr" style="text-align:right">${esc(r.user.email)}</div>` : `<b>رقم غير مسجل: <span dir="ltr">${esc(r.phone)}</span></b><div class="muted small">${esc(r.note)}${r.nationalId ? ' · ' + esc(r.nationalId) : ''} (مفيش حساب مطابق)</div>`}
+      <div class="muted small" style="margin-top:4px">${new Date(r.createdAt).toLocaleString('ar-EG')}</div>
+      <div style="margin-top:10px">
+        ${r.matched ? `<button class="btn btn-red" data-reset="${r.user.id}" data-who="${esc(r.user.companyName)}" style="margin-bottom:8px">إصدار كلمة سر مؤقتة</button>` : ''}
+        <button class="btn btn-ghost" data-dismiss="${r.id}">تجاهل</button>
+      </div></div>`).join('') : '<div class="empty"><div class="eico">🔑</div><p>مفيش طلبات دلوقتي.</p></div>'}</div>`;
+  body.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
+  body.querySelectorAll('[data-dismiss]').forEach((b) => { b.onclick = async () => { await api(`/api/admin/resets/${b.dataset.dismiss}/dismiss`, { method: 'POST' }); renderResets(body); }; });
+}
+
 async function adminView() {
   app.innerHTML = `${topbar('لوحة التحكم', 'كل بيانات الشركات')}<div class="empty">تحميل…</div>`;
   const data = await api('/api/admin/overview');
@@ -539,6 +640,7 @@ async function adminView() {
       <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
+      <button class="tab ${state.tab === 'resets' ? 'on' : ''}" data-tab="resets">استرجاع${data.stats.resets ? ' (' + data.stats.resets + ')' : ''}</button>
     </div>
     <div id="admin-body"></div>
   </div>`;
@@ -552,6 +654,7 @@ async function adminView() {
   if (state.tab === 'companies') renderCompanies(body, data);
   if (state.tab === 'accounts') renderAccounts(body, data);
   if (state.tab === 'notify') renderNotify(body);
+  if (state.tab === 'resets') renderResets(body);
 }
 
 function renderAdminSearch(body) {
@@ -624,10 +727,12 @@ function renderCompanies(body, data) {
             <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
             <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
+            <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
           </div>
           <div class="badge-role">${c.workerCount} عامل</div>
         </div>`).join('') : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`}
     </div>`;
+  body.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
 }
 
 function renderAccounts(body, data) {
@@ -757,6 +862,7 @@ function accountSheet() {
       <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : 'مسؤول شركة'}</div>
       ${u.role === 'admin' ? '' : '<div id="push-box" style="margin-top:14px"></div>'}
       <div style="height:16px"></div>
+      <button class="btn btn-ghost" data-a="pw" style="margin-bottom:10px">تغيير كلمة السر</button>
       <button class="btn btn-ghost" data-a="close">إغلاق</button>
       <button class="btn btn-danger" data-a="logout" style="margin-top:10px">تسجيل الخروج</button>
     </div>`;
@@ -764,6 +870,7 @@ function accountSheet() {
   pushBox(wrap.querySelector('#push-box'));
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
   wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
+  wrap.querySelector('[data-a="pw"]').onclick = () => { wrap.remove(); go('#/password'); };
   wrap.querySelector('[data-a="logout"]').onclick = async () => {
     await api('/api/auth/logout', { method: 'POST' });
     state.user = null; pushAsked = false; state.q = '';
@@ -823,8 +930,10 @@ async function router() {
   }
   if (!state.user) {
     if (hash === '#/register') return registerView();
+    if (hash === '#/forgot') return forgotView();
     return loginView();
   }
+  if (state.user.mustChange || hash === '#/password') return passwordView();
   showAnnouncement();
   maybeAskPush();
   const parts = hash.replace(/^#\//, '').split('/');

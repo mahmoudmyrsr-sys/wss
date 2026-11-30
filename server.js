@@ -81,7 +81,7 @@ function sign(value) {
 }
 
 function makeSession(userId) {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, exp: Date.now() + SESSION_TTL_MS })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Date.now(), exp: Date.now() + SESSION_TTL_MS })).toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
@@ -94,11 +94,28 @@ function readSession(token) {
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (!data.exp || data.exp < Date.now()) return null;
-    return db.users.find((u) => u.id === data.uid && u.active !== false) || null;
+    const usr = db.users.find((u) => u.id === data.uid && u.active !== false) || null;
+    if (usr && usr.sessionsValidFrom && (data.iat || 0) < usr.sessionsValidFrom) return null;
+    return usr;
   } catch {
     return null;
   }
 }
+
+
+const toLatinDigits = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+function findByIdentifier(raw) {
+  const v = toLatinDigits(raw).trim().toLowerCase();
+  if (!v) return null;
+  if (v.includes('@')) return db.users.find((u) => u.email === v) || null;
+  const d = v.replace(/[\s-]/g, '');
+  if (/^\d{11}$/.test(d)) { const m = db.users.filter((u) => u.role === 'manager' && u.phone === d); return m.length === 1 ? m[0] : null; }
+  if (/^\d{14}$/.test(d)) { const m = db.users.filter((u) => u.role === 'manager' && u.nationalId === d); return m.length === 1 ? m[0] : null; }
+  return null;
+}
+const TEMP_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+const makeTemp = () => Array.from({ length: 8 }, () => TEMP_CHARS[crypto.randomInt(TEMP_CHARS.length)]).join('');
+const forgotHits = new Map();
 
 // حد بسيط لمحاولات تسجيل الدخول (لكل IP + إيميل)
 const attempts = new Map();
@@ -245,6 +262,7 @@ function publicUser(u) {
     phone: u.phone || '',
     active: u.active !== false,
     canEditCard: u.role === 'admin' || u.canEditCard === true,
+    mustChange: u.mustChange === true,
     createdAt: u.createdAt
   };
 }
@@ -322,18 +340,51 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/auth/login' && method === 'POST') {
     const body = await readBody(req);
-    const email = clean(body.email, 120).toLowerCase();
+    const email = clean(body.email || body.identifier, 120).toLowerCase();
     const password = String(body.password || '');
     const key = `${req.socket.remoteAddress}|${email}`;
     if (tooManyAttempts(key)) return fail(res, 429, 'محاولات كتير. جرب تاني بعد 15 دقيقة');
-    const user = db.users.find((u) => u.email === email);
+    const user = findByIdentifier(email);
     if (!user || user.active === false || !verifyPassword(password, user)) {
       noteAttempt(key, false);
-      return fail(res, 401, 'الإيميل أو كلمة السر غير صحيح');
+      return fail(res, 401, 'البيانات أو كلمة السر غير صحيحة');
     }
     noteAttempt(key, true);
     setCookie(res, 'sid', makeSession(user.id), SESSION_TTL_MS / 1000);
     return sendJson(res, 200, { user: publicUser(user) });
+  }
+
+  if (pathname === '/api/auth/forgot' && method === 'POST') {
+    const ip = String(req.socket.remoteAddress);
+    const rec = forgotHits.get(ip) || { first: Date.now(), count: 0 };
+    if (Date.now() - rec.first > 3600000) { rec.first = Date.now(); rec.count = 0; }
+    rec.count++; forgotHits.set(ip, rec);
+    if (rec.count > 6) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
+    const body = await readBody(req);
+    const nationalId = toLatinDigits(clean(body.nationalId, 20)).replace(/\s/g, '');
+    const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
+    if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
+    if (nationalId && !validNationalId(nationalId)) return fail(res, 400, 'الرقم القومي 14 رقم', 'nationalId');
+    const note = clean(body.name, 80);
+    const user = db.users.find((u) => u.role === 'manager' && u.phone === phone && (!nationalId || u.nationalId === nationalId));
+    const open = db.resets.find((r) => r.status === 'open' && ((user && r.userId === user.id) || (!user && !r.userId && r.phone === phone)));
+    if (open) open.createdAt = new Date().toISOString();
+    else db.resets.push({ id: uid(), userId: user ? user.id : null, phone, nationalId, note, status: 'open', createdAt: new Date().toISOString() });
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/auth/change-password' && method === 'POST') {
+    if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
+    const body = await readBody(req);
+    if (!verifyPassword(String(body.current || ''), session)) return fail(res, 400, 'كلمة السر الحالية غلط', 'current');
+    if (!validPassword(body.password)) return fail(res, 400, 'كلمة السر الجديدة لازم 8 حروف أو أرقام على الأقل', 'password');
+    if (body.password === body.current) return fail(res, 400, 'اختار كلمة سر مختلفة عن الحالية', 'password');
+    const { salt, hash } = hashPassword(body.password);
+    session.salt = salt; session.passwordHash = hash; session.mustChange = false; session.sessionsValidFrom = Date.now();
+    saveDbNow();
+    setCookie(res, 'sid', makeSession(session.id), SESSION_TTL_MS / 1000);
+    return sendJson(res, 200, { user: publicUser(session) });
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -371,6 +422,7 @@ async function handleApi(req, res, url) {
   }
 
   if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
+  if (session.mustChange === true && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم تغيّر كلمة السر المؤقتة الأول', code: 'mustChange' });
 
   /* ---------- العاملين (مسؤول الشركة) ---------- */
   if (pathname === '/api/workers' && method === 'GET') {
@@ -572,6 +624,34 @@ async function handleApi(req, res, url) {
     return sendJson(res, 201, { announcement: a });
   }
 
+  if (pathname === '/api/admin/resets' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const items = db.resets.filter((r) => r.status === 'open').sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).map((r) => {
+      const u = r.userId ? db.users.find((x) => x.id === r.userId) : null;
+      return { id: r.id, createdAt: r.createdAt, phone: r.phone, nationalId: r.nationalId, note: r.note || '', matched: !!u, user: u ? { id: u.id, name: u.name, companyName: u.companyName, email: u.email, phone: u.phone } : null };
+    });
+    return sendJson(res, 200, { items });
+  }
+  const dismissM = /^\/api\/admin\/resets\/([0-9a-f-]{36})\/dismiss$/.exec(pathname);
+  if (dismissM && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const r = db.resets.find((x) => x.id === dismissM[1]);
+    if (r) { r.status = 'dismissed'; saveDbNow(); }
+    return sendJson(res, 200, { ok: true });
+  }
+  const resetM = /^\/api\/admin\/users\/([0-9a-f-]{36})\/reset-password$/.exec(pathname);
+  if (resetM && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const u = db.users.find((x) => x.id === resetM[1] && x.role !== 'admin');
+    if (!u) return fail(res, 404, 'الحساب غير موجود');
+    const temp = makeTemp();
+    const { salt, hash } = hashPassword(temp);
+    u.salt = salt; u.passwordHash = hash; u.mustChange = true; u.sessionsValidFrom = Date.now(); u.passwordResetAt = new Date().toISOString();
+    db.resets.forEach((r) => { if (r.status === 'open' && r.userId === u.id) { r.status = 'done'; r.doneAt = u.passwordResetAt; } });
+    saveDbNow();
+    return sendJson(res, 200, { tempPassword: temp, name: u.name, companyName: u.companyName || '', email: u.email, phone: u.phone || '' });
+  }
+
   if (pathname === '/api/admin/overview' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
     const companies = db.users.filter((u) => u.role === 'manager');
@@ -579,7 +659,8 @@ async function handleApi(req, res, url) {
       stats: {
         companies: companies.length,
         workers: db.workers.length,
-        viewers: db.users.filter((u) => u.role === 'viewer').length
+        viewers: db.users.filter((u) => u.role === 'viewer').length,
+        resets: db.resets.filter((r) => r.status === 'open').length
       },
       companies: companies.map((c) => ({
         ...publicUser(c),
@@ -826,6 +907,7 @@ seedDemo();
 db.push = db.push || { subs: [] };
 db.announcements = db.announcements || [];
 db.reminders = db.reminders || [];
+db.resets = db.resets || [];
 const VAPID = push.loadVapid(DATA_DIR);
 
 const AUDIENCES = { all: ['manager', 'viewer'], managers: ['manager'], viewers: ['viewer'] };
