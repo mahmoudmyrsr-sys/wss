@@ -1,5 +1,5 @@
 /* Service worker: يخلي التطبيق يفتح ويشتغل كتطبيق مثبّت */
-const CACHE = 'wss-v2';
+const CACHE = 'wss-v3';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/logo.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -13,11 +13,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) return; // بيانات مباشرة من السيرفر
+  // الشبكة الأول (عشان التحديثات تظهر فورا)، والكاش بس لو مفيش نت
   e.respondWith(
-    caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+    fetch(e.request, { cache: 'no-cache' }).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {}); }
       return res;
-    }).catch(() => caches.match('/index.html')))
+    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('/index.html')))
   );
 });

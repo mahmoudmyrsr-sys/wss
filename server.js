@@ -202,7 +202,7 @@ async function serveStatic(req, res, pathname) {
     const data = await fsp.readFile(filePath);
     res.writeHead(200, {
       'content-type': MIME[path.extname(filePath)] || 'application/octet-stream',
-      'cache-control': pathname === '/' || pathname.endsWith('.html') ? 'no-cache' : 'public, max-age=3600'
+      'cache-control': /\.(html|js|css|webmanifest)$/.test(pathname) || pathname === '/' ? 'no-cache' : 'public, max-age=3600'
     });
     res.end(data);
   } catch {
