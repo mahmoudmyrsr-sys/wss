@@ -223,13 +223,15 @@ function registerView() {
 
 async function workersView() {
   app.innerHTML = `${topbar('WSS', 'جاري التحميل…')}<div class="empty">تحميل…</div>`;
-  const { workers } = await api('/api/workers');
+  const [{ workers }, rem] = await Promise.all([api('/api/workers'), api('/api/reminders').catch(() => ({ items: [] }))]);
   state.workers = workers;
   const list = workers;
+  const remHtml = (rem.items || []).length ? `<div class="section-title"><span>🔔 تنبيهات كارنيه البحث</span><span class="count">${rem.items.length}</span></div><div class="pad">${rem.items.map((r) => `<div class="card" data-worker="${r.workerId}" style="padding:12px;margin-bottom:8px;border-right:4px solid ${r.kind === 'expired' ? '#d7263d' : '#b26a00'};cursor:pointer"><b>${esc(r.title)}</b><div class="muted small" style="margin-top:4px;line-height:1.7">${esc(r.body)}</div></div>`).join('')}</div>` : '';
 
   app.innerHTML = `
   <div class="screen">
     ${topbar(state.user.companyName || 'شركتي', `${workers.length} عامل مسجّل`)}
+    ${remHtml}
     <div class="section-title"><span>العاملين</span><span class="count">${list.length}</span></div>
     <div class="pad">
       ${list.length ? list.map(workerRow).join('') : `<div class="empty"><div class="eico">🗂️</div><p>لسه مفيش عاملين. اضغط «إضافة عامل» وابدأ.</p></div>`}

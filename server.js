@@ -479,6 +479,7 @@ async function handleApi(req, res, url) {
     worker.searchCardUpdatedBy = session.name;
     worker.updatedAt = new Date().toISOString();
     saveDbNow();
+    checkCardReminders().catch(() => {});
     return sendJson(res, 200, { worker: session.role === 'admin' ? withPrevious(worker) : workerForViewer(worker) });
   }
 
@@ -511,6 +512,16 @@ async function handleApi(req, res, url) {
     db.push.subs = db.push.subs.filter((x) => !(x.endpoint === body.endpoint && x.userId === session.id));
     saveDbNow();
     return sendJson(res, 200, { ok: true });
+  }
+  if (pathname === '/api/reminders' && method === 'GET') {
+    if (session.role !== 'manager') return sendJson(res, 200, { items: [] });
+    const items = db.reminders.filter((r) => {
+      if (r.userId !== session.id) return false;
+      const w = db.workers.find((x) => x.id === r.workerId);
+      return w && w.searchCardExpiry === r.expiry && (w.status || 'active') !== 'terminated';
+    }).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 30)
+      .map((r) => ({ id: r.id, workerId: r.workerId, kind: r.kind, expiry: r.expiry, title: r.title, body: r.body, createdAt: r.createdAt }));
+    return sendJson(res, 200, { items });
   }
   if (pathname === '/api/announcements' && method === 'GET') {
     return sendJson(res, 200, { items: session.role === 'admin' ? db.announcements.slice(-30).reverse() : announcementsFor(session) });
@@ -790,12 +801,60 @@ function seedDemo() {
 seedDemo();
 db.push = db.push || { subs: [] };
 db.announcements = db.announcements || [];
+db.reminders = db.reminders || [];
 const VAPID = push.loadVapid(DATA_DIR);
 
 const AUDIENCES = { all: ['manager', 'viewer'], managers: ['manager'], viewers: ['viewer'] };
 function announcementsFor(user) {
-  return (db.announcements || []).filter((a) => (AUDIENCES[a.audience] || []).includes(user.role)).slice(-10).reverse()
+  const ann = (db.announcements || []).filter((a) => (AUDIENCES[a.audience] || []).includes(user.role));
+  const rem = user.role === 'manager' ? (db.reminders || []).filter((r) => r.userId === user.id) : [];
+  return ann.concat(rem).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 10)
     .map((a) => ({ id: a.id, title: a.title, body: a.body, createdAt: a.createdAt }));
+}
+
+/* ---------- تنبيه تلقائي قبل انتهاء كارنيه البحث بـ 30 يوم ---------- */
+const cairoToday = () => process.env.TEST_TODAY || new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
+const arDate = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+async function pushToUsers(userIds, payload) {
+  const ids = new Set(userIds);
+  const subs = db.push.subs.filter((x) => ids.has(x.userId));
+  const results = await Promise.all(subs.map((sub) => push.sendPush(VAPID, sub, payload, 'mailto:admin@registry.local').then((r) => ({ sub, r }))));
+  let sent = 0, failed = 0; const dead = new Set();
+  for (const { sub, r } of results) { if (r.ok) sent++; else { failed++; if (r.status === 404 || r.status === 410) dead.add(sub.endpoint); } }
+  if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
+  return { devices: subs.length, sent, failed };
+}
+
+let reminderRunning = false;
+async function checkCardReminders() {
+  if (reminderRunning) return 0;
+  reminderRunning = true;
+  try {
+    const today = cairoToday();
+    let made = 0;
+    for (const w of db.workers) {
+      if (!w.searchCardExpiry || (w.status || 'active') === 'terminated') continue;
+      const owner = db.users.find((u) => u.id === w.companyId && u.role === 'manager' && u.active !== false);
+      if (!owner) continue;
+      const days = dayDiff(today, w.searchCardExpiry);
+      const kind = days < 0 ? (days >= -7 ? 'expired' : null) : days <= 30 ? '30d' : null;
+      if (!kind) continue;
+      if (db.reminders.some((r) => r.workerId === w.id && r.expiry === w.searchCardExpiry && r.kind === kind)) continue;
+      const who = `${w.name} (${w.job || 'عامل'}، رقم قومي ينتهي بـ ${String(w.nationalId).slice(-4)})`;
+      const r = kind === '30d'
+        ? { title: 'كارنيه البحث هينتهي قريب', body: `كارنيه البحث بتاع العامل ${who} هينتهي يوم ${arDate(w.searchCardExpiry)}${days === 0 ? ' (النهارده)' : ` (فاضل ${days} يوم)`}. برجاء التوجه لتجديد كارنيه البحث.` }
+        : { title: 'كارنيه البحث انتهى', body: `كارنيه البحث بتاع العامل ${who} انتهى يوم ${arDate(w.searchCardExpiry)}. برجاء التوجه لتجديده في أقرب وقت.` };
+      const rec = { id: uid(), userId: owner.id, workerId: w.id, expiry: w.searchCardExpiry, kind, createdAt: new Date().toISOString(), ...r };
+      db.reminders.push(rec); made++;
+      saveDbNow();
+      const out = await pushToUsers([owner.id], { id: rec.id, title: rec.title, body: rec.body, url: '/#/worker/' + w.id });
+      rec.devices = out.devices; rec.sent = out.sent;
+      saveDbNow();
+    }
+    return made;
+  } finally { reminderRunning = false; }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -815,6 +874,9 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+
+setTimeout(() => checkCardReminders().catch((e) => console.error(e)), 20000);
+setInterval(() => checkCardReminders().catch((e) => console.error(e)), 6 * 3600 * 1000);
 
 server.listen(PORT, () => {
   console.log(`سجل العاملين شغال على http://localhost:${PORT}`);
