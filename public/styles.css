@@ -1,3 +1,9 @@
+@font-face{font-family:"Noto Kufi Arabic";font-weight:400;font-style:normal;font-display:swap;src:url(/fonts/kufi-400.woff) format("woff")}
+@font-face{font-family:"Noto Kufi Arabic";font-weight:700;font-style:normal;font-display:swap;src:url(/fonts/kufi-700.woff) format("woff")}
+@font-face{font-family:"Noto Kufi Arabic";font-weight:800;font-style:normal;font-display:swap;src:url(/fonts/kufi-800.woff) format("woff")}
+@font-face{font-family:"Noto Kufi Arabic";font-weight:900;font-style:normal;font-display:swap;src:url(/fonts/kufi-900.woff) format("woff")}
+@font-face{font-family:"Noto Naskh Arabic UI";font-weight:400;font-style:normal;font-display:swap;src:url(/fonts/naskh-400.woff) format("woff")}
+@font-face{font-family:"Noto Naskh Arabic UI";font-weight:700;font-style:normal;font-display:swap;src:url(/fonts/naskh-700.woff) format("woff")}
 :root{
   --navy:#0b2239; --navy-2:#12314f; --red:#d7263d; --red-dark:#b01c2f;
   --bg:#eef1f5; --card:#ffffff; --ink:#12212f; --muted:#68798c; --line:#dde4ec;
