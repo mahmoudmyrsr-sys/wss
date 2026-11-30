@@ -633,14 +633,21 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const title = clean(body.title, 60);
     const text = clean(body.body, 300);
-    const audience = AUDIENCES[body.audience] ? body.audience : null;
+    let audience = AUDIENCES[body.audience] ? body.audience : null;
+    let target = null;
+    if (body.audience === 'company') {
+      target = db.users.find((u) => u.id === String(body.companyId || '') && u.role === 'manager' && u.active !== false);
+      if (!target) return fail(res, 400, 'اختار الشركة', 'companyId');
+      audience = 'company';
+    }
     if (title.length < 2) return fail(res, 400, 'اكتب عنوان الإشعار', 'title');
     if (text.length < 2) return fail(res, 400, 'اكتب نص الإشعار', 'body');
     if (!audience) return fail(res, 400, 'اختار مين يوصله الإشعار', 'audience');
-    const users = db.users.filter((u) => AUDIENCES[audience].includes(u.role) && u.active !== false);
+    const users = target ? [target] : db.users.filter((u) => AUDIENCES[audience].includes(u.role) && u.active !== false);
     const ids = new Set(users.map((u) => u.id));
     const subs = db.push.subs.filter((x) => ids.has(x.userId));
     const a = { id: uid(), title, body: text, audience, createdAt: new Date().toISOString(), by: session.id, users: users.length, devices: subs.length, sent: 0, failed: 0 };
+    if (target) { a.companyId = target.id; a.companyName = target.companyName || target.name; }
     db.announcements.push(a);
     const results = await Promise.all(subs.map((sub) => push.sendPush(VAPID, sub, { id: a.id, title, body: text, url: '/' }, 'mailto:admin@registry.local').then((r) => ({ sub, r }))));
     const dead = new Set();
@@ -942,7 +949,7 @@ const VAPID = push.loadVapid(DATA_DIR);
 
 const AUDIENCES = { all: ['manager', 'viewer'], managers: ['manager'], viewers: ['viewer'] };
 function announcementsFor(user) {
-  const ann = (db.announcements || []).filter((a) => (AUDIENCES[a.audience] || []).includes(user.role));
+  const ann = (db.announcements || []).filter((a) => a.companyId ? a.companyId === user.id : (AUDIENCES[a.audience] || []).includes(user.role));
   const rem = user.role === 'manager' ? (db.reminders || []).filter((r) => r.userId === user.id) : [];
   return ann.concat(rem).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 10)
     .map((a) => ({ id: a.id, title: a.title, body: a.body, createdAt: a.createdAt }));

@@ -1060,7 +1060,9 @@ function renderNotify(body) {
         <div class="field"><label>العنوان</label><input id="nt" maxlength="60" placeholder="مثال: تنبيه مهم"></div>
         <div class="field"><label>الرسالة</label><textarea id="nb" maxlength="300" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:12px;font:inherit" placeholder="اكتب الرسالة هنا"></textarea></div>
         <div class="field"><label>يوصل لمين</label>
-          <select id="na" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff"><option value="all">كل المستخدمين</option><option value="managers">الشركات فقط</option><option value="viewers">حسابات البحث فقط</option></select></div>
+          <select id="na" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff"><option value="all">كل المستخدمين</option><option value="managers">الشركات فقط</option><option value="viewers">حسابات البحث فقط</option><option value="company">شركة واحدة بس</option></select></div>
+        <div class="field" id="ncwrap" style="display:none"><label>الشركة</label>
+          <select id="nc" style="width:100%;padding:11px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff"><option value="">جاري التحميل…</option></select></div>
         <button class="btn btn-red" id="nsend">إرسال</button>
         <div class="muted small" style="margin-top:8px">بيوصل كإشعار على الأجهزة اللي فعّلت الإشعارات، وكشريط جوه البرنامج لما يفتحوه.</div>
       </div>
@@ -1070,14 +1072,22 @@ function renderNotify(body) {
   const aud = { all: 'الكل', managers: 'الشركات', viewers: 'حسابات البحث' };
   const loadHist = async () => {
     const { items } = await api('/api/announcements');
-    document.getElementById('nhist').innerHTML = items.length ? items.map((a) => `<div class="card" style="padding:12px;margin-bottom:8px"><b>${esc(a.title)}</b><div class="muted small" style="margin:4px 0">${esc(a.body)}</div><div class="muted small">${aud[a.audience] || ''} · وصل ${a.sent} من ${a.devices} جهاز · ${a.users} حساب · ${fmtDate(a.createdAt)}</div></div>`).join('') : '<div class="empty">لسه ما بعتش إشعارات</div>';
+    document.getElementById('nhist').innerHTML = items.length ? items.map((a) => `<div class="card" style="padding:12px;margin-bottom:8px"><b>${esc(a.title)}</b><div class="muted small" style="margin:4px 0">${esc(a.body)}</div><div class="muted small">${a.companyName ? esc(a.companyName) : (aud[a.audience] || '')} · وصل ${a.sent} من ${a.devices} جهاز · ${a.users} حساب · ${fmtDate(a.createdAt)}</div></div>`).join('') : '<div class="empty">لسه ما بعتش إشعارات</div>';
   };
   loadHist();
+  document.getElementById('na').onchange = () => { document.getElementById('ncwrap').style.display = document.getElementById('na').value === 'company' ? '' : 'none'; };
+  api('/api/admin/overview').then(({ companies }) => {
+    const list = companies.filter((c) => c.active).sort((x, y) => String(x.companyName).localeCompare(String(y.companyName), 'ar'));
+    document.getElementById('nc').innerHTML = '<option value="">اختار الشركة</option>' + list.map((c) => `<option value="${esc(c.id)}">${esc(c.companyName || c.name)} — ${esc(c.name)}</option>`).join('');
+  }).catch(() => {});
   document.getElementById('nsend').onclick = () => {
     const title = document.getElementById('nt').value.trim(), text = document.getElementById('nb').value.trim(), audience = document.getElementById('na').value;
+    const companyId = document.getElementById('nc').value;
     if (title.length < 2 || text.length < 2) return toast('اكتب العنوان والرسالة', true);
-    confirmSheet('إرسال الإشعار؟', 'هيوصل لـ ' + aud[audience] + ' دلوقتي.', async () => {
-      try { const { announcement: a } = await api('/api/admin/announce', { method: 'POST', body: { title, body: text, audience } }); toast(`اتبعت: ${a.sent} جهاز من ${a.devices}`); document.getElementById('nt').value = ''; document.getElementById('nb').value = ''; loadHist(); } catch (e) { toast(e.message, true); }
+    if (audience === 'company' && !companyId) return toast('اختار الشركة', true);
+    const cname = audience === 'company' ? document.getElementById('nc').selectedOptions[0].textContent : '';
+    confirmSheet('إرسال الإشعار؟', 'هيوصل لـ ' + (audience === 'company' ? cname : aud[audience]) + ' دلوقتي.', async () => {
+      try { const { announcement: a } = await api('/api/admin/announce', { method: 'POST', body: { title, body: text, audience, companyId } }); toast(`اتبعت: ${a.sent} جهاز من ${a.devices}`); document.getElementById('nt').value = ''; document.getElementById('nb').value = ''; loadHist(); } catch (e) { toast(e.message, true); }
     }, 'نعم، ابعت');
   };
 }
