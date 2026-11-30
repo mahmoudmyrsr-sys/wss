@@ -432,6 +432,7 @@ async function workerDetailView(id) {
   </div>`;
   document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : '#/workers');
   document.querySelector('[data-act="edit"]').onclick = () => go('#/worker/' + id + '/edit');
+  document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
   const sv = document.getElementById('scSave');
   if (sv) sv.onclick = async () => { try { await saveCard(id, document.getElementById('scExp').value); workerDetailView(id); } catch (e) { toast(e.message, true); } };
 }
@@ -839,4 +840,42 @@ router();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+
+
+/* ===== عرض الصورة بملء الشاشة مع تكبير ===== */
+function openPhotoViewer(items, start) {
+  let idx = start || 0, scale = 1, tx = 0, ty = 0;
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;display:flex;align-items:center;justify-content:center;touch-action:none;overflow:hidden';
+  ov.innerHTML = '<img id="pv-img" style="max-width:100%;max-height:100%;transform-origin:center;user-select:none;-webkit-user-drag:none" draggable="false">' +
+    '<button id="pv-x" aria-label="إغلاق" style="position:absolute;top:calc(12px + env(safe-area-inset-top));inset-inline-start:12px;width:44px;height:44px;border-radius:22px;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:24px">✕</button>' +
+    '<div id="pv-lbl" style="position:absolute;top:calc(20px + env(safe-area-inset-top));left:0;right:0;text-align:center;color:#fff;font-size:15px;pointer-events:none"></div>' +
+    '<div style="position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));left:0;right:0;display:flex;justify-content:center;gap:10px">' +
+    '<button id="pv-f" style="padding:10px 22px;border:0;border-radius:12px;background:rgba(255,255,255,.2);color:#fff;font-size:15px">الوجه</button>' +
+    '<button id="pv-b" style="padding:10px 22px;border:0;border-radius:12px;background:rgba(255,255,255,.2);color:#fff;font-size:15px">الضهر</button>' +
+    '<button id="pv-r" style="padding:10px 22px;border:0;border-radius:12px;background:rgba(255,255,255,.2);color:#fff;font-size:15px">تصغير</button></div>';
+  document.body.appendChild(ov);
+  const img = ov.querySelector('#pv-img');
+  const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; };
+  const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
+  const show = (i) => { idx = i; img.src = items[i].src; ov.querySelector('#pv-lbl').textContent = items[i].label; reset(); ov.querySelector('#pv-f').style.background = i === 0 ? '#c8102e' : 'rgba(255,255,255,.2)'; ov.querySelector('#pv-b').style.background = i === 1 ? '#c8102e' : 'rgba(255,255,255,.2)'; };
+  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  ov.querySelector('#pv-x').onclick = close;
+  ov.querySelector('#pv-f').onclick = () => show(0);
+  ov.querySelector('#pv-b').onclick = () => show(1);
+  ov.querySelector('#pv-r').onclick = reset;
+  const pts = new Map(); let lastDist = 0, lastTap = 0;
+  const dist = () => { const p = [...pts.values()]; return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+  ov.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; ov.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) lastDist = dist();
+    if (pts.size === 1) { const now = Date.now(); if (now - lastTap < 300) { if (scale > 1) reset(); else { scale = 2.5; apply(); } } lastTap = now; } });
+  ov.addEventListener('pointermove', (e) => { if (!pts.has(e.pointerId)) return; const prev = pts.get(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) { const d = dist(); if (lastDist) { scale = Math.min(8, Math.max(1, scale * d / lastDist)); apply(); } lastDist = d; }
+    else if (scale > 1) { tx += e.clientX - prev.x; ty += e.clientY - prev.y; apply(); } });
+  const up = (e) => { pts.delete(e.pointerId); lastDist = 0; if (scale === 1) { tx = 0; ty = 0; apply(); } };
+  ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up);
+  ov.addEventListener('wheel', (e) => { e.preventDefault(); scale = Math.min(8, Math.max(1, scale * (e.deltaY < 0 ? 1.15 : 0.87))); apply(); }, { passive: false });
+  show(idx);
 }
