@@ -123,7 +123,7 @@ function tooManyAttempts(key) {
   const rec = attempts.get(key);
   if (!rec) return false;
   if (Date.now() - rec.first > 15 * 60 * 1000) { attempts.delete(key); return false; }
-  return rec.count >= 10;
+  return rec.count >= (key.startsWith('acct|') ? 30 : 10);
 }
 function noteAttempt(key, ok) {
   if (ok) { attempts.delete(key); return; }
@@ -131,6 +131,24 @@ function noteAttempt(key, ok) {
   rec.count += 1;
   attempts.set(key, rec);
 }
+
+// عنوان العميل الحقيقي: السيرفر ورا بروكسي الاستضافة، فآخر عنوان في X-Forwarded-For هو اللي ضافه البروكسي (مينفعش العميل يزوّره)
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return xff.length ? xff[xff.length - 1] : String(req.socket.remoteAddress || '');
+}
+// حد عام: max محاولات لكل نافذة زمنية
+const limiters = new Map();
+function hit(key, max, windowMs) {
+  const now = Date.now();
+  let rec = limiters.get(key);
+  if (!rec || now - rec.first > windowMs) { rec = { first: now, count: 0 }; limiters.set(key, rec); }
+  rec.count += 1;
+  return rec.count > max;
+}
+setInterval(() => { const t = Date.now(); for (const [k, r] of limiters) if (t - r.first > 24 * 3600 * 1000) limiters.delete(k); for (const [k, r] of attempts) if (t - r.first > 3600 * 1000) attempts.delete(k); }, 3600 * 1000).unref();
+const DUMMY = hashPassword('dummy-password-for-timing');
+const DUMMY_USER = { salt: DUMMY.salt, passwordHash: DUMMY.hash };
 
 /* ---------------------------- التحقق من المدخلات ---------------------------- */
 
@@ -244,7 +262,12 @@ function saveDataUrlImage(dataUrl, prefix) {
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length < 200) return null;
   if (buf.length > 5 * 1024 * 1024) throw Object.assign(new Error('image too large'), { status: 413, field: prefix });
-  const ext = m[1] === 'png' ? 'png' : m[1] === 'webp' ? 'webp' : 'jpg';
+  // لازم محتوى الملف يكون فعلاً صورة (JPEG / PNG / WebP) مش مجرد امتداد
+  const isJpg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isPng = buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isWebp = buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP';
+  if (!(isJpg || isPng || isWebp)) return null;
+  const ext = isPng ? 'png' : isWebp ? 'webp' : 'jpg';
   const name = `${prefix}-${uid()}.${ext}`;
   fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
   return name;
@@ -301,6 +324,7 @@ async function handleApi(req, res, url) {
 
   /* ---------- المصادقة ---------- */
   if (pathname === '/api/auth/register' && method === 'POST') {
+    if (hit('reg|' + clientIp(req), 8, 3600 * 1000)) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
     const body = await readBody(req);
     const name = clean(body.name, 80);
     const companyName = clean(body.companyName, 100);
@@ -343,11 +367,15 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const email = clean(body.email || body.identifier, 120).toLowerCase();
     const password = String(body.password || '');
-    const key = `${req.socket.remoteAddress}|${email}`;
-    if (tooManyAttempts(key)) return fail(res, 429, 'محاولات كتير. جرب تاني بعد 15 دقيقة');
+    const ip = clientIp(req);
+    const key = `${ip}|${email}`;
+    // حد لكل (عنوان + حساب)، وحد لكل عنوان، وحد لكل حساب من أي عناوين (ضد التخمين الموزّع)
+    if (tooManyAttempts(key) || hit('login-ip|' + ip, 60, 15 * 60 * 1000) || tooManyAttempts('acct|' + email)) return fail(res, 429, 'محاولات كتير. جرب تاني بعد 15 دقيقة');
     const user = findByIdentifier(email);
-    if (!user || user.active === false || !verifyPassword(password, user)) {
+    if (!user || user.active === false) { verifyPassword(password, DUMMY_USER); noteAttempt(key, false); noteAttempt('acct|' + email, false); return fail(res, 401, 'البيانات أو كلمة السر غير صحيحة'); }
+    if (!verifyPassword(password, user)) {
       noteAttempt(key, false);
+      noteAttempt('acct|' + email, false);
       return fail(res, 401, 'البيانات أو كلمة السر غير صحيحة');
     }
     noteAttempt(key, true);
@@ -356,11 +384,7 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/auth/forgot' && method === 'POST') {
-    const ip = String(req.socket.remoteAddress);
-    const rec = forgotHits.get(ip) || { first: Date.now(), count: 0 };
-    if (Date.now() - rec.first > 3600000) { rec.first = Date.now(); rec.count = 0; }
-    rec.count++; forgotHits.set(ip, rec);
-    if (rec.count > 6) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
+    if (hit('forgot|' + clientIp(req), 6, 3600 * 1000) || hit('forgot-all', 200, 3600 * 1000)) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
     const body = await readBody(req);
     const nationalId = toLatinDigits(clean(body.nationalId, 20)).replace(/\s/g, '');
     const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
@@ -377,6 +401,7 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/auth/change-password' && method === 'POST') {
     if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
+    if (hit('chpw|' + session.id, 10, 15 * 60 * 1000)) return fail(res, 429, 'محاولات كتير. جرب بعد شوية');
     const body = await readBody(req);
     if (!verifyPassword(String(body.current || ''), session)) return fail(res, 400, 'كلمة السر الحالية غلط', 'current');
     if (!validPassword(body.password)) return fail(res, 400, 'كلمة السر الجديدة لازم 8 حروف أو أرقام على الأقل', 'password');
@@ -403,7 +428,7 @@ async function handleApi(req, res, url) {
     const tok = process.env.SYNC_TOKEN || '';
     const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const okTok = tok.length >= 32 && given.length === tok.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(tok));
-    if (!okTok) return fail(res, 401, 'غير مصرح');
+    if (!okTok) { if (hit('syncfail|' + clientIp(req), 20, 15 * 60 * 1000)) return fail(res, 429, 'محاولات كتير'); return fail(res, 401, 'غير مصرح'); }
     if (method !== 'GET') return fail(res, 405, 'قراءة فقط');
     if (pathname === '/api/sync/manifest') {
       const companies = Object.fromEntries(db.users.filter((u) => u.role === 'manager').map((u) => [u.id, u]));
@@ -533,7 +558,7 @@ async function handleApi(req, res, url) {
     const abs = path.join(UPLOAD_DIR, path.basename(file));
     try {
       const data = await fsp.readFile(abs);
-      res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'image/jpeg', 'cache-control': 'private, max-age=600' });
+      res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'image/jpeg', 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
       return res.end(data);
     } catch {
       return fail(res, 404, 'الصورة غير موجودة');
@@ -697,13 +722,15 @@ async function handleApi(req, res, url) {
     const user = db.users.find((u) => u.id === userMatch[1]);
     if (!user) return fail(res, 404, 'الحساب غير موجود');
     const body = await readBody(req);
+    if (user.role === 'admin' && body.active === false) return fail(res, 400, 'مينفعش توقف حساب الإدارة');
     if (typeof body.active === 'boolean') user.active = body.active;
     if (typeof body.canEditCard === 'boolean' && user.role !== 'admin') user.canEditCard = body.canEditCard;
     if (body.password) {
       if (!validPassword(body.password)) return fail(res, 400, 'كلمة السر قصيرة', 'password');
       const { salt, hash } = hashPassword(body.password);
-      user.salt = salt; user.passwordHash = hash;
+      user.salt = salt; user.passwordHash = hash; user.sessionsValidFrom = Date.now();
     }
+    if (body.active === false) user.sessionsValidFrom = Date.now();
     saveDbNow();
     return sendJson(res, 200, { user: publicUser(user) });
   }
@@ -776,7 +803,9 @@ loadDb();
 function ensureAdmin() {
   const email = (process.env.ADMIN_EMAIL || 'admin@registry.local').toLowerCase();
   if (db.users.some((u) => u.email === email)) return;
-  const password = process.env.ADMIN_PASSWORD || 'Admin@12345';
+  // مفيش كلمة سر افتراضية معروفة: لو ADMIN_PASSWORD مش متحددة، بنعمل كلمة سر عشوائية طويلة (الحساب بيتقفل عملياً لحد ما تتحدد)
+  const password = process.env.ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');
+  if (!process.env.ADMIN_PASSWORD) console.log('[setup] ADMIN_PASSWORD غير محدد: اتعملت كلمة سر عشوائية');
   const { salt, hash } = hashPassword(password);
   db.users.push({
     id: uid(), role: 'admin', name: 'إدارة السجل', email,
@@ -967,6 +996,24 @@ async function checkCardReminders() {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
+    // HTTPS فقط: أي طلب HTTP عادي بيتحوّل لـ HTTPS
+    if (SECURE_COOKIES && req.headers['x-forwarded-proto'] === 'http') {
+      res.writeHead(301, { location: 'https://' + (req.headers.host || '') + req.url });
+      return res.end();
+    }
+    res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader('permissions-policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
+    res.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'sha256-MmGssLj80qXFEj6PsuxS9Z9zX4vKi2xGgFKJIooGwlw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    // حماية CSRF إضافية: أي طلب كتابة لازم يجي من نفس الموقع
+    if (url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !url.pathname.startsWith('/api/sync/')) {
+      const origin = req.headers.origin;
+      if (origin && origin !== 'null' && new URL(origin).host !== req.headers.host) return sendJson(res, 403, { error: 'طلب مرفوض' });
+      if (origin === 'null') return sendJson(res, 403, { error: 'طلب مرفوض' });
+    }
     if (url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url);
     } else if (req.method === 'GET' || req.method === 'HEAD') {
