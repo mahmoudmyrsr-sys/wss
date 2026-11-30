@@ -252,6 +252,7 @@ function workerRow(w) {
       <div class="worker-meta">${esc(w.job)} · ${esc(w.nationalId)}</div>
       <div class="worker-meta">${esc(w.residence || '')}</div>
       <div class="worker-meta">${esc(w.address || '')}</div>
+      ${searchCardChip(w)}
     </div>
     <div class="chev">›</div>
   </div>`;
@@ -418,6 +419,7 @@ async function workerDetailView(id) {
       ${kv('أضيف بواسطة', w.createdBy)}
       ${kv('تاريخ الإضافة', fmtDate(w.createdAt))}
     </div>
+    ${searchCardBlock(w)}
     <div class="section-title"><span>بطاقة الرقم القومي</span></div>
     <div class="card">
       <div class="id-photos">
@@ -427,8 +429,77 @@ async function workerDetailView(id) {
     </div>
     <div style="height:30px"></div>
   </div>`;
-  document.querySelector('[data-act="back"]').onclick = () => go('#/workers');
+  document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : '#/workers');
   document.querySelector('[data-act="edit"]').onclick = () => go('#/worker/' + id + '/edit');
+  const sv = document.getElementById('scSave');
+  if (sv) sv.onclick = async () => { try { await saveCard(id, document.getElementById('scExp').value); workerDetailView(id); } catch (e) { toast(e.message, true); } };
+}
+
+
+/* ===== كارنيه البحث ===== */
+function fmtDateAr(iso){
+  if(!iso) return '—';
+  const d=new Date(iso+'T00:00:00');
+  if(isNaN(d)) return iso;
+  const m=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  return `${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()}`;
+}
+function cardState(w){
+  if(!w.searchCardExpiry) return {k:'none',label:'مش متسجل',cls:'lock'};
+  const exp=new Date(w.searchCardExpiry+'T00:00:00');
+  const today=new Date(); today.setHours(0,0,0,0);
+  const days=Math.round((exp-today)/86400000);
+  if(days<0) return {k:'exp',label:`منتهي منذ ${Math.abs(days)} يوم`,cls:'exp',days};
+  if(days<=60) return {k:'soon',label:days===0?'ينتهي النهارده':`ينتهي خلال ${days} يوم`,cls:'soon',days};
+  return {k:'ok',label:'ساري',cls:'ok',days};
+}
+function canEditCard(){ return state.user && (state.user.role==='admin' || state.user.canEditCard); }
+function searchCardChip(w){
+  const st=cardState(w);
+  if(st.k==='none') return '';
+  return `<div class="worker-meta"><span class="chip2 ${st.cls}">كارنيه البحث: ${esc(st.label)}</span></div>`;
+}
+async function saveCard(id, val){
+  const r = await api(`/api/workers/${id}/search-card`, { method:'PUT', body:{ searchCardExpiry: val || null } });
+  toast('تم حفظ تاريخ كارنيه البحث');
+  return r.worker;
+}
+function searchCardBlock(w){
+  const st=cardState(w);
+  const dateTxt=w.searchCardExpiry?fmtDateAr(w.searchCardExpiry):'—';
+  if(!canEditCard()){
+    return `
+    <div class="section-title"><span>كارنيه البحث</span></div>
+    <div class="card">
+      <div class="scard">
+        <div>
+          <div class="scard-date">${esc(dateTxt)}</div>
+          <div class="scard-hint">تاريخ انتهاء كارنيه البحث</div>
+        </div>
+        <span class="chip2 ${st.cls}">${esc(st.label)}</span>
+        <span class="chip2 lock">بتتحدد من الإدارة</span>
+      </div>
+      <div class="scard-hint">التاريخ ده بيتسجل من إدارة السجل فقط، وبيظهر لصاحب الشركة وحسابات البحث للعلم.</div>
+    </div>`;
+  }
+  return `
+  <div class="section-title"><span>كارنيه البحث — تعديل الإدارة</span></div>
+  <div class="card">
+    <div class="scard">
+      <div>
+        <div class="scard-date">${esc(dateTxt)}</div>
+        <div class="scard-hint">تاريخ انتهاء كارنيه البحث الحالي</div>
+      </div>
+      <span class="chip2 ${st.cls}">${esc(st.label)}</span>
+    </div>
+    <div class="divider"></div>
+    <label class="scard-hint" style="display:block;font-weight:700;color:#0b2239">تحديد تاريخ انتهاء جديد</label>
+    <div class="scard" style="margin-top:8px">
+      <input id="scExp" type="date" value="${esc(w.searchCardExpiry||'')}" style="flex:1;padding:11px 12px;border:1px solid #dfe6ee;border-radius:12px;background:#f7fafc">
+      <button id="scSave" class="btn btn-sm" style="width:auto;padding:11px 18px">حفظ</button>
+    </div>
+    <div class="scard-hint">الاختيار بيتحفظ على العامل، وصاحب الشركة بيشوف التاريخ بس.</div>
+  </div>`;
 }
 
 const kv = (k, v) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v || '—')}</span></div>`;
@@ -528,6 +599,7 @@ function adminResultRow(w) {
       <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
       <div class="worker-meta">الإقامة: ${esc(w.residence || '—')}</div>
       <div class="worker-meta">السكن: ${esc(w.address || '—')}</div>
+      ${searchCardChip(w)}
       ${statusBadges(w)}
     </div>
     <div class="chev">›</div>
@@ -564,7 +636,7 @@ function renderAccounts(body, data) {
           <div class="field" data-f="password"><label>كلمة السر</label><input name="password" placeholder="8 حروف على الأقل"><div class="err"></div></div>
           <button class="btn" type="submit">إنشاء الحساب</button>
         </form>
-        <p class="muted small" style="margin-top:10px">الحساب ده يشوف الاسم والرقم القومي والشركة والوظيفة فقط — بدون صور أو عناوين أو أرقام هواتف.</p>
+        <p class="muted small" style="margin-top:10px">الحساب ده يشوف الاسم والرقم القومي والشركة والوظيفة وحالة كارنيه البحث فقط — بدون صور أو عناوين أو أرقام هواتف. ولو فعّلت «تعديل الكارنيه» يقدر يكتب تاريخ الانتهاء بس.</p>
       </div>
       ${data.viewers.map((v) => `
         <div class="account">
@@ -573,7 +645,8 @@ function renderAccounts(body, data) {
             <div class="worker-name">${esc(v.name)}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(v.email)}</div>
           </div>
-          <button class="switch ${v.active ? 'on' : ''}" data-user="${v.id}" data-active="${v.active}" aria-label="تشغيل/إيقاف"></button>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="switch ${v.active ? 'on' : ''}" data-user="${v.id}" data-active="${v.active}" aria-label="تشغيل/إيقاف"></button><span class="scard-hint" style="margin:0">الحساب</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="switch ${v.canEditCard ? 'on' : ''}" data-cardperm="${v.id}" data-on="${v.canEditCard}" aria-label="صلاحية كارنيه البحث"></button><span class="scard-hint" style="margin:0">تعديل الكارنيه</span></div>
         </div>`).join('')}
     </div>`;
 
@@ -594,7 +667,16 @@ function renderAccounts(body, data) {
     }
   };
 
-  body.querySelectorAll('.switch').forEach((sw) => {
+  body.querySelectorAll('[data-cardperm]').forEach((sw) => {
+    sw.onclick = async () => {
+      const on = sw.dataset.on !== 'true';
+      await api('/api/admin/users/' + sw.dataset.cardperm, { method: 'PATCH', body: { canEditCard: on } });
+      sw.dataset.on = String(on);
+      sw.classList.toggle('on', on);
+      toast(on ? 'اتدّى صلاحية تعديل كارنيه البحث' : 'اتسحبت صلاحية تعديل الكارنيه');
+    };
+  });
+  body.querySelectorAll('.switch[data-user]').forEach((sw) => {
     sw.onclick = async () => {
       const active = sw.dataset.active !== 'true';
       await api('/api/admin/users/' + sw.dataset.user, { method: 'PATCH', body: { active } });
@@ -616,7 +698,7 @@ function viewerView() {
         <span class="ico">🔍</span>
         <input id="vq" placeholder="اكتب الاسم أو الرقم القومي" value="${esc(state.q)}">
       </div>
-      <p class="muted small" style="margin-top:8px">النتائج تعرض الاسم والرقم القومي والشركة والوظيفة فقط.</p>
+      <p class="muted small" style="margin-top:8px">النتائج تعرض الاسم والرقم القومي والشركة والوظيفة وحالة كارنيه البحث فقط.</p>
       <div id="vresults" style="margin-top:14px">
         <div class="empty"><div class="eico">🔎</div><p>ابحث بالاسم أو الرقم القومي.</p></div>
       </div>
@@ -640,10 +722,18 @@ function viewerView() {
             <div class="worker-meta">${esc(w.companyName)} · ${esc(w.job)}</div>
             <div class="worker-meta">${esc(w.companyAddress || '')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
+            ${searchCardChip(w)}
+            ${canEditCard() ? `<div class="scard" style="margin-top:8px"><input type="date" data-cardinput="${w.id}" value="${esc(w.searchCardExpiry||'')}" style="flex:1;padding:8px 10px;border:1px solid #dfe6ee;border-radius:10px;background:#f7fafc"><button class="btn btn-sm" data-cardsave="${w.id}" style="width:auto;padding:8px 14px">حفظ الكارنيه</button></div>` : ''}
             ${statusBadges(w)}
           </div>
         </div>`).join('')
       : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج.</p></div>`;
+    box.querySelectorAll('[data-cardsave]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.cardsave;
+        try { await saveCard(id, box.querySelector(`[data-cardinput="${id}"]`).value); run(); } catch (e) { toast(e.message, true); }
+      };
+    });
   };
   input.oninput = () => { clearTimeout(input._t); input._t = setTimeout(run, 260); };
 }

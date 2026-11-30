@@ -243,6 +243,7 @@ function publicUser(u) {
     companyAddress: u.companyAddress || '',
     phone: u.phone || '',
     active: u.active !== false,
+    canEditCard: u.role === 'admin' || u.canEditCard === true,
     createdAt: u.createdAt
   };
 }
@@ -254,7 +255,8 @@ function workerForManager(w) {
 function workerForViewer(w) {
   return {
     id: w.id, name: w.name, nationalId: w.nationalId, companyName: w.companyName, companyAddress: w.companyAddress || '', job: w.job,
-    status: w.status || 'active', terminatedAt: w.terminatedAt || null, previous: w.previous || null
+    status: w.status || 'active', terminatedAt: w.terminatedAt || null, previous: w.previous || null,
+    searchCardExpiry: w.searchCardExpiry || null
   };
 }
 
@@ -460,6 +462,25 @@ async function handleApi(req, res, url) {
     }
   }
 
+  /* ---------- كارنيه البحث: تعديل للإدارة والحسابات المصرّح لها فقط ---------- */
+  const cardMatch = /^\/api\/workers\/([0-9a-f-]{36})\/search-card$/.exec(pathname);
+  if (cardMatch && method === 'PUT') {
+    if (!(session.role === 'admin' || session.canEditCard === true)) return fail(res, 403, 'مش من صلاحياتك تعدل كارنيه البحث');
+    const worker = db.workers.find((w) => w.id === cardMatch[1]);
+    if (!worker) return fail(res, 404, 'العامل غير موجود');
+    const body = await readBody(req);
+    const v = body.searchCardExpiry;
+    if (v === null || v === '') worker.searchCardExpiry = null;
+    else {
+      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v + 'T00:00:00Z'))) return fail(res, 400, 'التاريخ غير صحيح', 'searchCardExpiry');
+      worker.searchCardExpiry = v;
+    }
+    worker.searchCardUpdatedBy = session.name;
+    worker.updatedAt = new Date().toISOString();
+    saveDbNow();
+    return sendJson(res, 200, { worker: session.role === 'admin' ? withPrevious(worker) : workerForViewer(worker) });
+  }
+
   /* ---------- البحث (حسابات البحث فقط) ---------- */
   if (pathname === '/api/search' && method === 'GET') {
     if (!['viewer', 'admin'].includes(session.role)) return fail(res, 403, 'البحث مش متاح للحساب ده');
@@ -516,6 +537,7 @@ async function handleApi(req, res, url) {
     if (!user) return fail(res, 404, 'الحساب غير موجود');
     const body = await readBody(req);
     if (typeof body.active === 'boolean') user.active = body.active;
+    if (typeof body.canEditCard === 'boolean' && user.role !== 'admin') user.canEditCard = body.canEditCard;
     if (body.password) {
       if (!validPassword(body.password)) return fail(res, 400, 'كلمة السر قصيرة', 'password');
       const { salt, hash } = hashPassword(body.password);
@@ -529,11 +551,12 @@ async function handleApi(req, res, url) {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     const q = clean(url.searchParams.get('q') || '', 60);
     const rows = q ? searchWorkers(q, url.searchParams.get('by') || 'auto') : db.workers;
-    const head = ['الاسم', 'الوظيفة', 'الرقم القومي', 'الإقامة', 'السكن', 'الحالة الاجتماعية', 'الهاتف', 'الشركة', 'تاريخ الإضافة'];
+    const head = ['الاسم', 'الوظيفة', 'الرقم القومي', 'الإقامة', 'السكن', 'الحالة الاجتماعية', 'الهاتف', 'الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث'];
+    const cardLabel = (w) => { if (!w.searchCardExpiry) return 'غير مسجل'; const d = Math.round((new Date(w.searchCardExpiry + 'T00:00:00Z') - Date.now()) / 86400000); return d < 0 ? 'منتهي' : d <= 60 ? 'ينتهي قريبا' : 'ساري'; };
     const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const csv = '\uFEFF' + [head.map(cell).join(',')].concat(rows.map((w) => [
       w.name, w.job, w.nationalId, w.residence, w.address, w.maritalStatus, w.phone, w.companyName,
-      new Date(w.createdAt).toLocaleDateString('ar-EG')
+      new Date(w.createdAt).toLocaleDateString('ar-EG'), w.searchCardExpiry || '', cardLabel(w)
     ].map(cell).join(','))).join('\r\n');
     res.writeHead(200, {
       'content-type': 'text/csv; charset=utf-8',
@@ -642,27 +665,82 @@ function seedDemo() {
     return worker;
   };
 
+  const dayISO = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const mkMgr = (name, company, addr, nid, res, phone, email, pw) => {
+    const m = Object.assign({ id: uid(), role: 'manager', name, companyName: company, companyAddress: addr, nationalId: nid, residence: res, phone }, mk(email, pw));
+    db.users.push(m);
+    return m;
+  };
+  const amal = mkMgr('هاني فوزي منصور', 'شركة الأمل للتشييد', 'العاشر من رمضان - المنطقة الصناعية - قطعة 21', '28702021234588', 'العاشر من رمضان', '01022334455', 'manager@amal.com', 'Amal@12345');
+  const safwa = mkMgr('وائل جمال الدين', 'مؤسسة الصفوة للمقاولات', 'بلبيس - شارع القاهرة - عمارة 15', '28509091234599', 'بلبيس - الشرقية', '01155667788', 'manager@safwa.com', 'Safwa@12345');
+  const nile = mkMgr('طارق نبيل عثمان', 'شركة النيل للتوريدات والمقاولات', 'الزقازيق - شارع الغشام - برج النيل', '28004041234500', 'الزقازيق - الشرقية', '01233445566', 'manager@nile.com', 'Nile@12345');
+  const sharqia = mkMgr('أسامة رضا الشناوي', 'الشرقية للإنشاءات والصيانة', 'فاقوس - طريق القصاصين - بجوار الحماية المدنية', '28206061234511', 'فاقوس - الشرقية', '01544556677', 'manager@sharqia.com', 'Sharqia@12345');
+  const editor = Object.assign({ id: uid(), role: 'viewer', name: 'مسؤول كارنيه البحث', canEditCard: true }, mk('cards@registry.local', 'Cards@12345'));
+  db.users.push(editor);
+
+  // كارنيه البحث: عدد الأيام من النهارده (سالب = منتهي)
   const nourWorkers = [
-    { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12 - الدور 3', maritalStatus: 'متزوج', phone: '01012345678' },
-    { name: 'محمود عبد الرحمن فتحي', job: 'مشرف مواقع', residence: 'بلبيس - الشرقية', nationalId: '29505152345678', address: 'شارع المحطة - بجوار مسجد النور', maritalStatus: 'متزوج', phone: '01123456789' },
-    { name: 'مصطفى إبراهيم حسن', job: 'عامل بناء', residence: 'منيا القمح - الشرقية', nationalId: '29803153456789', address: 'كفر الشيخ - منيا القمح', maritalStatus: 'أعزب', phone: '01234567890' },
-    { name: 'كريم سامي عبد الله', job: 'سائق', residence: 'الزقازيق - الشرقية', nationalId: '29208254567890', address: 'حي الزهور - بلوك 7', maritalStatus: 'متزوج', phone: '01555667788' },
-    { name: 'عمرو ياسر عبد العاطي', job: 'فني سباكة', residence: 'أبو حماد - الشرقية', nationalId: '29412125678901', address: 'شارع بورسعيد - أبو حماد', maritalStatus: 'أعزب', phone: '01099887766' }
+    { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12 - الدور 3', maritalStatus: 'متزوج', phone: '01012345678', card: 210 },
+    { name: 'محمود عبد الرحمن فتحي', job: 'مشرف مواقع', residence: 'بلبيس - الشرقية', nationalId: '29505152345678', address: 'شارع المحطة - بجوار مسجد النور', maritalStatus: 'متزوج', phone: '01123456789', card: 12 },
+    { name: 'مصطفى إبراهيم حسن', job: 'عامل بناء', residence: 'منيا القمح - الشرقية', nationalId: '29803153456789', address: 'كفر الشيخ - منيا القمح', maritalStatus: 'أعزب', phone: '01234567890', card: -40 },
+    { name: 'كريم سامي عبد الله', job: 'سائق', residence: 'الزقازيق - الشرقية', nationalId: '29208254567890', address: 'حي الزهور - بلوك 7', maritalStatus: 'متزوج', phone: '01555667788', card: -95 },
+    { name: 'عمرو ياسر عبد العاطي', job: 'فني سباكة', residence: 'أبو حماد - الشرقية', nationalId: '29412125678901', address: 'شارع بورسعيد - أبو حماد', maritalStatus: 'أعزب', phone: '01099887766', card: 45 },
+    { name: 'حسام الدين رمضان', job: 'لحام', residence: 'الزقازيق - الشرقية', nationalId: '29107071234501', address: 'شارع سعد زغلول - عمارة 8', maritalStatus: 'متزوج', phone: '01011223344', card: 400 },
+    { name: 'ياسر عادل مبروك', job: 'نجار', residence: 'ههيا - الشرقية', nationalId: '29606161234502', address: 'شارع المدرسة - ههيا', maritalStatus: 'أعزب', phone: '01122110099', card: -7 }
   ];
-  const created = nourWorkers.map((w) => add(nour, w));
+  const deltaWorkers = [
+    { name: 'سامي حسن عبد الحميد', job: 'مهندس تنفيذ', residence: 'الزقازيق - الشرقية', nationalId: '28806151234511', address: 'شارع المديرية - عمارة 4', maritalStatus: 'متزوج', phone: '01066554433', card: 300 },
+    { name: 'إبراهيم فتحي السيد', job: 'نجار مسلح', residence: 'ههيا - الشرقية', nationalId: '29311222333444', address: 'شارع الجمهورية - عمارة 9', maritalStatus: 'أعزب', phone: '01177665544', card: 20 },
+    { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12', maritalStatus: 'متزوج', phone: '01012345678', card: -120 },
+    { name: 'جمال عبد الناصر علي', job: 'حداد', residence: 'القرين - الشرقية', nationalId: '29009091234503', address: 'شارع النيل - القرين', maritalStatus: 'متزوج', phone: '01044332211', card: 75 }
+  ];
+  const amalWorkers = [
+    { name: 'رضا السيد عطية', job: 'فني تكييف', residence: 'العاشر من رمضان', nationalId: '29203031234504', address: 'الحي الثالث - عمارة 31', maritalStatus: 'متزوج', phone: '01088990011', card: 150 },
+    { name: 'إسلام خالد منصور', job: 'عامل تشطيبات', residence: 'العاشر من رمضان', nationalId: '29904041234505', address: 'الحي السابع - عمارة 6', maritalStatus: 'أعزب', phone: '01188990022', card: -15 },
+    { name: 'ماجد صبحي عوض', job: 'مشرف سلامة', residence: 'بلبيس - الشرقية', nationalId: '29408081234506', address: 'شارع الشهداء - بلبيس', maritalStatus: 'متزوج', phone: '01288990033', card: 29 },
+    { name: 'هشام عبد العزيز', job: 'فني كهرباء', residence: 'العاشر من رمضان', nationalId: '29512121234507', address: 'الحي الخامس - عمارة 2', maritalStatus: 'متزوج', phone: '01588990044', card: -200 },
+    { name: 'عصام فتحي الغريب', job: 'سائق لودر', residence: 'أبو كبير - الشرقية', nationalId: '29112111234508', address: 'شارع الترعة - أبو كبير', maritalStatus: 'متزوج', phone: '01011990055', card: 365 }
+  ];
+  const safwaWorkers = [
+    { name: 'محمد علاء الدين', job: 'عامل دهانات', residence: 'بلبيس - الشرقية', nationalId: '29707071234509', address: 'شارع الجلاء - بلبيس', maritalStatus: 'أعزب', phone: '01022113344', card: 58 },
+    { name: 'أيمن سعيد الجمال', job: 'نقاش', residence: 'بلبيس - الشرقية', nationalId: '29301011234510', address: 'حي الشرق - بلبيس', maritalStatus: 'متزوج', phone: '01122113355', card: -60 },
+    { name: 'بلال أحمد الصاوي', job: 'عامل نظافة مواقع', residence: 'منشاة أبو عمر', nationalId: '29805051234512', address: 'شارع الوحدة - منشاة أبو عمر', maritalStatus: 'أعزب', phone: '01222113366', card: 180 },
+    { name: 'سعد زغلول مصطفى', job: 'مساح', residence: 'الزقازيق - الشرقية', nationalId: '29210101234513', address: 'شارع القومية - عمارة 22', maritalStatus: 'متزوج', phone: '01522113377', card: 8 }
+  ];
+  const nileWorkers = [
+    { name: 'عبد الرحمن نصار', job: 'أمين مخزن', residence: 'الزقازيق - الشرقية', nationalId: '29403031234514', address: 'شارع فاروق - عمارة 3', maritalStatus: 'متزوج', phone: '01033445566', card: 500 },
+    { name: 'شريف وليد قطب', job: 'سائق نقل', residence: 'ههيا - الشرقية', nationalId: '29606061234515', address: 'مدخل ههيا - بجوار المحطة', maritalStatus: 'أعزب', phone: '01133445577', card: -30 },
+    { name: 'إيهاب محسن رشاد', job: 'فني ميكانيكا', residence: 'الزقازيق - الشرقية', nationalId: '29002021234516', address: 'حي الإسماعيلية - عمارة 14', maritalStatus: 'متزوج', phone: '01233445588', card: 33 },
+    { name: 'نادر فرج عبد الباقي', job: 'عامل مخزن', residence: 'القنايات - الشرقية', nationalId: '29807071234517', address: 'شارع المركز - القنايات', maritalStatus: 'أعزب', phone: '01533445599', card: 120 },
+    { name: 'ثروت حمدي موسى', job: 'مشرف نقل', residence: 'الزقازيق - الشرقية', nationalId: '28912121234518', address: 'شارع المحافظة - عمارة 1', maritalStatus: 'متزوج', phone: '01044556600', card: -250 }
+  ];
+  const sharqiaWorkers = [
+    { name: 'وليد شحاتة بدوي', job: 'فني مكافحة حريق', residence: 'فاقوس - الشرقية', nationalId: '29304041234519', address: 'شارع الجيش - فاقوس', maritalStatus: 'متزوج', phone: '01055667711', card: 90 },
+    { name: 'تامر أنور الحداد', job: 'عامل صيانة', residence: 'فاقوس - الشرقية', nationalId: '29709091234520', address: 'شارع المستشفى - فاقوس', maritalStatus: 'أعزب', phone: '01155667722', card: -5 },
+    { name: 'صلاح الدين يوسف', job: 'فني كهرباء', residence: 'الحسينية - الشرقية', nationalId: '29111111234521', address: 'شارع البحر - الحسينية', maritalStatus: 'متزوج', phone: '01255667733', card: 21 },
+    { name: 'فادي رمزي عياد', job: 'مساعد فني', residence: 'فاقوس - الشرقية', nationalId: '29908081234522', address: 'شارع السلام - فاقوس', maritalStatus: 'أعزب', phone: '01555667744', card: 270 }
+  ];
+  const addAll = (company, list) => list.map((w) => {
+    const { card, ...rest } = w;
+    const wk = add(company, rest);
+    if (card != null) wk.searchCardExpiry = dayISO(card);
+    return wk;
+  });
+  const created = addAll(nour, nourWorkers);
   const terminated = created.find((w) => w.name.includes('مصطفى'));
   if (terminated) {
     terminated.status = 'terminated';
     terminated.terminatedAt = new Date().toISOString();
     terminated.terminatedBy = nour.name;
   }
-
-  add(delta, { name: 'سامي حسن عبد الحميد', job: 'مهندس تنفيذ', residence: 'الزقازيق - الشرقية', nationalId: '28806151234511', address: 'شارع المديرية - عمارة 4', maritalStatus: 'متزوج', phone: '01066554433' });
-  add(delta, { name: 'إبراهيم فتحي السيد', job: 'نجار مسلح', residence: 'ههيا - الشرقية', nationalId: '29311222333444', address: 'شارع الجمهورية - عمارة 9', maritalStatus: 'أعزب', phone: '01177665544' });
-  add(delta, { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12', maritalStatus: 'متزوج', phone: '01012345678' });
+  addAll(delta, deltaWorkers);
+  addAll(amal, amalWorkers);
+  addAll(safwa, safwaWorkers);
+  addAll(nile, nileWorkers);
+  addAll(sharqia, sharqiaWorkers);
 
   saveDbNow();
-  console.log(`[demo] seeded: ${db.users.filter((u) => u.role === 'manager').length} شركة، ${db.workers.length} عامل، حساب بحث واحد`);
+  console.log(`[demo] seeded: ${db.users.filter((u) => u.role === 'manager').length} شركة، ${db.workers.length} عامل، ${db.users.filter((u) => u.role === 'viewer').length} حساب بحث`);
 }
 
 seedDemo();

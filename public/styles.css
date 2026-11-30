@@ -180,3 +180,19 @@ input[dir="ltr"]{text-align:left}
 
 /* ---------- هوية WSS ---------- */
 .auth-name{font-size:30px; letter-spacing:3px; font-weight:800; position:relative; z-index:1}
+/* ===== mockup: كارنيه البحث ===== */
+.chip2{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.chip2.ok{background:#e6f6ec;color:#0f7a3d}
+.chip2.soon{background:#fff4e0;color:#a15c00}
+.chip2.exp{background:#fdeaea;color:#b3261e}
+.chip2.lock{background:#eef2f7;color:#5b6b7c;font-weight:600}
+.scard{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.scard-date{font-size:17px;font-weight:800;color:#0b2239}
+.scard-hint{font-size:12px;color:#6b7c8f;margin-top:6px;line-height:1.7}
+.picker{margin-top:12px;border:1px solid #dfe6ee;border-radius:16px;padding:12px;background:#fff;box-shadow:0 8px 24px rgba(11,34,57,.08)}
+.picker-head{display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:13px;color:#0b2239;margin-bottom:10px}
+.picker-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;font-size:12px;text-align:center}
+.picker-grid .dow{color:#8a99a8;font-weight:700;padding:4px 0}
+.picker-grid .d{padding:7px 0;border-radius:10px;background:#f5f8fb;color:#22303c}
+.picker-grid .d.on{background:#0b2239;color:#fff;font-weight:800}
+.picker-grid .d.mut{background:transparent;color:#c3ccd6}
