@@ -764,7 +764,7 @@ function accountSheet() {
   wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
   wrap.querySelector('[data-a="logout"]').onclick = async () => {
     await api('/api/auth/logout', { method: 'POST' });
-    state.user = null; state.q = '';
+    state.user = null; pushAsked = false; state.q = '';
     wrap.remove();
     go('#/login');
   };
@@ -824,6 +824,7 @@ async function router() {
     return loginView();
   }
   showAnnouncement();
+  maybeAskPush();
   const parts = hash.replace(/^#\//, '').split('/');
   try {
     if (parts[0] === 'workers' && state.user.role === 'manager') return workersView();
@@ -887,9 +888,9 @@ function openPhotoViewer(items, start) {
 
 
 /* ===== الإشعارات ===== */
-const inApk = /WSSApp\//.test(navigator.userAgent);
-const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+var inApk = /WSSApp\//.test(navigator.userAgent);
+var isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+var isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 async function pushEnable() {
   const reg = await navigator.serviceWorker.ready;
@@ -968,4 +969,47 @@ function renderNotify(body) {
       try { const { announcement: a } = await api('/api/admin/announce', { method: 'POST', body: { title, body: text, audience } }); toast(`اتبعت: ${a.sent} جهاز من ${a.devices}`); document.getElementById('nt').value = ''; document.getElementById('nb').value = ''; loadHist(); } catch (e) { toast(e.message, true); }
     }, 'نعم، ابعت');
   };
+}
+
+
+/* طلب إذن الإشعارات تلقائي بعد الدخول (نافذة ودية + زر السماح، ويتكرر بعد 3 أيام لو اتأجل) */
+let pushAsked = false;
+async function maybeAskPush() {
+  if (pushAsked || !state.user || state.user.role === 'admin') return;
+  pushAsked = true;
+  try {
+    if (inApk) { try { WSSApp.enableNotifications(); } catch (e) { /* نسخة قديمة */ } return; }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    if (isIos && !isStandalone) return; // الآيفون محتاج الأيقونة من الشاشة الرئيسية الأول
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (Notification.permission === 'granted') {
+      if (!sub) await pushEnable().catch(() => {}); // مسموح قبل كده: نسجّل الجهاز بهدوء
+      else await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } }).catch(() => {}); // يربط الجهاز بالحساب الحالي
+      return;
+    }
+    if (Notification.permission === 'denied') return;
+    const last = Number(localStorage.getItem('wss_push_later') || 0);
+    if (Date.now() - last < 3 * 24 * 3600 * 1000) return;
+    setTimeout(() => {
+      if (document.getElementById('push-ask')) return;
+      const wrap = document.createElement('div');
+      wrap.id = 'push-ask';
+      wrap.className = 'sheet-wrap';
+      wrap.innerHTML = `
+        <div class="sheet" style="text-align:center">
+          <div style="font-size:44px;line-height:1">🔔</div>
+          <h3 style="margin-top:8px">تفعيل الإشعارات</h3>
+          <p>عشان توصلك رسائل وتنبيهات إدارة السجل فورًا، حتى لو البرنامج مقفول.</p>
+          <button class="btn btn-red" data-a="allow">السماح بالإشعارات</button>
+          <button class="btn btn-ghost" data-a="later" style="margin-top:10px">مش دلوقتي</button>
+        </div>`;
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-a="later"]').onclick = () => { localStorage.setItem('wss_push_later', String(Date.now())); wrap.remove(); };
+      wrap.querySelector('[data-a="allow"]').onclick = async () => {
+        try { await pushEnable(); toast('تم تفعيل الإشعارات'); } catch (e) { localStorage.setItem('wss_push_later', String(Date.now())); toast(e.message || 'مقدرتش أفعّل الإشعارات', true); }
+        wrap.remove();
+      };
+    }, 2200);
+  } catch (e) { /* مش مهم */ }
 }

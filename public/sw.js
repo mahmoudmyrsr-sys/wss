@@ -1,5 +1,5 @@
 /* Service worker: يخلي التطبيق يفتح ويشتغل كتطبيق مثبّت */
-const CACHE = 'wss-v6';
+const CACHE = 'wss-v7';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/logo.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
