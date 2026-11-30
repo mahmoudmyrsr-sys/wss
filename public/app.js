@@ -183,6 +183,7 @@ function registerView() {
         <div class="field" data-f="phone"><label>رقم الهاتف المحمول <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
         <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
         <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
+        <p class="muted small" style="margin:6px 0 12px;line-height:1.8">بتسجيلك بتوافق إن بياناتك وبيانات العاملين (بما فيها صور البطاقات) تتستخدم لأغراض التسجيل والتحقق فقط، ومش بتتشارك مع أي جهة تانية. تقدر تطلب تعديل أو حذف بياناتك من إدارة السجل في أي وقت. وكل حساب خاص بصاحبه، ممنوع مشاركة الإيميل أو كلمة السر مع حد.</p>
         <button class="btn btn-red" type="submit" id="reg-btn">إنشاء الحساب</button>
       </form>
     </div>
