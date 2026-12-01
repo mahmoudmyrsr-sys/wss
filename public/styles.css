@@ -339,3 +339,7 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .ctotal-name{font-weight:700;color:#f1d98a;font-size:14px}
 .ctotal-num{text-align:left;font-size:13px;color:#fff;white-space:nowrap}.ctotal-num b{font-size:22px;color:#f1d98a;margin-left:4px}
 .ctotal-sub{display:block;font-size:11px;color:#bbb;margin-top:2px}
+
+.terms-row{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.7;cursor:pointer}
+.terms-row input{width:22px;height:22px;flex:none;accent-color:#d4af37}
+.terms-link{color:#d4af37;text-decoration:underline;font-weight:700}

@@ -275,6 +275,7 @@ function saveDataUrlImage(dataUrl, prefix) {
 
 /* ------------------------------ التمثيل ------------------------------ */
 
+const TERMS_VERSION = '1';
 function publicUser(u) {
   return {
     id: u.id,
@@ -287,6 +288,7 @@ function publicUser(u) {
     active: u.active !== false,
     canEditCard: u.role === 'admin' || u.canEditCard === true,
     mustChange: u.mustChange === true,
+    needsTerms: u.role === 'manager' && u.termsVersion !== TERMS_VERSION,
     createdAt: u.createdAt
   };
 }
@@ -336,6 +338,7 @@ async function handleApi(req, res, url) {
     const email = clean(body.email, 120).toLowerCase();
     const password = body.password;
 
+    if (body.acceptTerms !== true) return fail(res, 400, 'لازم توافق على الشروط والأحكام والضوابط الأول', 'terms');
     if (name.length < 3) return fail(res, 400, 'اكتب الاسم بالكامل', 'name');
     if (companyName.length < 2) return fail(res, 400, 'اكتب اسم الشركة', 'companyName');
     if (companyAddress.length < 3) return fail(res, 400, 'اكتب عنوان الشركة', 'companyAddress');
@@ -356,6 +359,7 @@ async function handleApi(req, res, url) {
       name, companyName, companyAddress, nationalId, residence, phone, email,
       salt, passwordHash: hash,
       active: true,
+      termsVersion: TERMS_VERSION, termsAcceptedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
     };
     db.users.push(user);
@@ -450,6 +454,16 @@ async function handleApi(req, res, url) {
 
   if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
   if (session.mustChange === true && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم تغيّر كلمة السر المؤقتة الأول', code: 'mustChange' });
+
+  if (pathname === '/api/auth/accept-terms' && method === 'POST') {
+    if (session.role !== 'manager') return fail(res, 403, 'غير مسموح');
+    const body = await readBody(req);
+    if (body.accept !== true) return fail(res, 400, 'لازم توافق على الشروط الأول');
+    session.termsVersion = TERMS_VERSION; session.termsAcceptedAt = new Date().toISOString();
+    saveDbNow();
+    return sendJson(res, 200, { user: publicUser(session) });
+  }
+  if (session.role === 'manager' && session.termsVersion !== TERMS_VERSION) return sendJson(res, 403, { error: 'لازم توافق على الشروط والأحكام والضوابط الأول', code: 'terms' });
 
   /* ---------- العاملين (مسؤول الشركة) ---------- */
   if (pathname === '/api/workers' && method === 'GET') {

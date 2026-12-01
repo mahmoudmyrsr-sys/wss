@@ -148,6 +148,7 @@ function checkRegister(body) {
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test((body.email || '').trim())) e.email = 'الإيميل غير صحيح';
   if ((body.password || '').length < 8) e.password = 'كلمة السر لازم 8 حروف أو أرقام على الأقل';
+  if (!body.acceptTerms) e.terms = 'لازم توافق على الشروط والأحكام والضوابط الأول';
   return e;
 }
 
@@ -162,6 +163,64 @@ function checkWorker(body) {
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
   if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
   return e;
+}
+
+const TERMS = [
+  ['أولاً: طبيعة التطبيق', ['التطبيق أداة تقنية لحفظ البيانات فقط. مالك التطبيق ليس طرفاً في علاقة العمل بين المسؤول والعمال، ولا يراجع ولا يضمن صحة البيانات المدخلة.']],
+  ['ثانياً: التزامات المسؤول (مدير الشركة)', [
+    'أنت المسؤول الوحيد عن الحصول على موافقة كتابية صريحة وموقّعة من كل عامل قبل إدخال بياناته أو صورة بطاقته في التطبيق، توضح أن البيانات ستُحفظ في التطبيق وتُعرض على حسابات البحث والإدارة.',
+    'تحتفظ بأصل الموافقات وتقدمها عند طلب أي جهة رسمية أو مالك التطبيق.',
+    'تُدخل بيانات صحيحة فقط لعمال شركتك أنت.',
+    'لا تُدخل بيانات شخص دون موافقته، أو أقل من 18 سنة، أو بيانات مزوّرة.',
+    'إذا سحب عامل موافقته أو طلب تعديل بياناته أو حذفها، تتصرف فوراً وتبلّغ مالك التطبيق.',
+    'تحافظ على سرية بيانات دخولك ولا تشارك كلمة السر مع أحد. وأي إجراء يتم من حسابك يُحسب عليك.',
+    'تلتزم بالقوانين المعمول بها في مصر، ومنها قانون حماية البيانات الشخصية.']],
+  ['ثالثاً: استخدام البيانات', [
+    'تُعرض البيانات على حسابات البحث والإدارة فقط، ولا يستخدمها مالك التطبيق لغير تشغيل التطبيق.',
+    'رقم الهاتف لا يظهر لحسابات البحث.',
+    'يجوز لمالك التطبيق الإفصاح عن البيانات للجهات الرسمية إذا طلب القانون ذلك.']],
+  ['رابعاً: إخلاء المسؤولية', [
+    'مالك التطبيق غير مسؤول عن أي ضرر ينتج عن بيانات أدخلها المسؤول، أو عن غياب موافقة العامل، أو عن استخدام المسؤول للتطبيق بشكل مخالف.',
+    'أي مطالبة أو شكوى أو دعوى من عامل أو غيره بسبب بيانات المسؤول يتحملها المسؤول، ويعوّض مالك التطبيق عن أي خسارة أو تكلفة بسببها.',
+    'التطبيق يعمل "كما هو"، ولا يوجد ضمان لعمله دون أعطال أو انقطاع، ولا ضمان ضد فقدان البيانات رغم النسخ الاحتياطي.',
+    'مالك التطبيق غير مسؤول عن استخدام جهات البحث للبيانات بعد الاطلاع عليها.']],
+  ['خامساً: الإيقاف', ['لمالك التطبيق الحق في إيقاف أو حذف أي حساب يخالف هذه الشروط دون إنذار مسبق.']],
+  ['سادساً: التعديل والقبول', [
+    'يجوز تعديل هذه الشروط، وأي تعديل يتطلب موافقتك من جديد.',
+    'بتعليم المربع تقر بأنك قرأت الشروط وفهمتها ووافقت عليها بالكامل، وأنك ستلتزم بجمع الموافقات الكتابية من العمال.']]
+];
+
+function showTerms() {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" style="max-height:85vh;overflow:auto"><h3>الشروط والأحكام والضوابط</h3>
+    ${TERMS.map(([h, items]) => `<div style="font-weight:700;margin:12px 0 4px">${h}</div>` + (items.length === 1 ? `<p style="margin:0 0 6px;line-height:1.9">${items[0]}</p>` : `<ol style="margin:0;padding-inline-start:20px;line-height:1.9;font-size:13.5px">${items.map((t) => `<li>${t}</li>`).join('')}</ol>`)).join('')}
+    <button class="btn btn-red" id="terms-ok" style="margin-top:14px">فهمت</button></div>`;
+  document.body.appendChild(wrap);
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  wrap.querySelector('#terms-ok').onclick = () => wrap.remove();
+}
+
+function termsGateView() {
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px"><div class="topbar-row"><span style="width:50px"></span><div class="brand-title">الشروط والأحكام</div><span style="width:50px"></span></div></div>
+    <div class="card">
+      <p class="muted small" style="margin-bottom:14px;line-height:1.8">لازم توافق على الشروط والأحكام والضوابط قبل ما تكمل استخدام التطبيق.</p>
+      <label class="terms-row"><input type="checkbox" id="terms-chk"><span>الموافقة على <a href="#" id="terms-open" class="terms-link">الشروط والأحكام والضوابط</a></span></label>
+      <button class="btn btn-red" id="terms-go" disabled style="margin-top:14px">متابعة</button>
+      <button class="link" id="terms-out" style="margin-top:12px">تسجيل الخروج</button>
+    </div>
+  </div>`;
+  const chk = document.getElementById('terms-chk'), go_ = document.getElementById('terms-go');
+  chk.onchange = () => { go_.disabled = !chk.checked; };
+  document.getElementById('terms-open').onclick = (e) => { e.preventDefault(); showTerms(); };
+  document.getElementById('terms-out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); state.user = null; location.hash = '#/login'; router(); };
+  go_.onclick = async () => {
+    go_.disabled = true;
+    try { const { user } = await api('/api/auth/accept-terms', { method: 'POST', body: { accept: true } }); state.user = user; location.hash = '#/workers'; router(); }
+    catch (err) { toast(err.message, true); go_.disabled = false; }
+  };
 }
 
 function registerView() {
@@ -186,6 +245,7 @@ function registerView() {
         <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
         <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
         <p class="muted small" style="margin:6px 0 12px;line-height:1.8">بتسجيلك بتوافق إن بياناتك وبيانات العاملين (بما فيها صور البطاقات) تتستخدم لأغراض التسجيل والتحقق فقط، ومش بتتشارك مع أي جهة تانية. تقدر تطلب تعديل أو حذف بياناتك من إدارة السجل في أي وقت. وكل حساب خاص بصاحبه، ممنوع مشاركة الإيميل أو كلمة السر مع حد.</p>
+        <div class="field" data-f="terms"><label class="terms-row"><input type="checkbox" name="acceptTerms" id="reg-terms"><span>الموافقة على <a href="#" id="terms-open" class="terms-link">الشروط والأحكام والضوابط</a></span></label><div class="err"></div></div>
         <button class="btn btn-red" type="submit" id="reg-btn">إنشاء الحساب</button>
       </form>
     </div>
@@ -193,11 +253,13 @@ function registerView() {
   </div>`;
 
   document.querySelector('[data-act="back"]').onclick = () => go('#/login');
+  document.getElementById('terms-open').onclick = (e) => { e.preventDefault(); showTerms(); };
   const form = document.getElementById('reg-form');
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
     const body = Object.fromEntries(fd.entries());
+    body.acceptTerms = document.getElementById('reg-terms').checked;
     const errs = checkRegister(body);
     if (!showFieldErrors(form, errs)) {
       toast(Object.values(errs)[0], true);
@@ -1061,6 +1123,7 @@ async function router() {
     return loginView();
   }
   if (state.user.mustChange || hash === '#/password') return passwordView();
+  if (state.user.needsTerms) return termsGateView();
   showAnnouncement();
   maybeAskPush();
   const parts = hash.replace(/^#\//, '').split('/');
