@@ -973,8 +973,8 @@ function captureCard(title) {
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
         .then((s) => { if (done) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; video.srcObject = s; video.play().catch(() => {}); })
-        .catch(() => { if (!done) fileIn.click(); });
-    } else fileIn.click();
+        .catch((err) => { if (!done) q('.cam-hint').textContent = 'الكاميرا مفتحتش (' + ((err && err.name) || 'خطأ') + '). اسمح للتطبيق باستخدام الكاميرا من إعدادات الموبايل، أو اضغط "من الموبايل"'; });
+    } else q('.cam-hint').textContent = 'الكاميرا مش متاحة هنا. اضغط "من الموبايل"';
   });
 }
 
