@@ -208,7 +208,7 @@ input[dir="ltr"]{text-align:left}
   --navy:#0a0a0a; --navy-2:#17140d; --red:#c9302c; --red-dark:#8f1d1a;
   --gold:#d4af37; --gold-2:#f1d98a; --gold-3:#8a6a12;
   --bg:#0b0b0a; --card:#161513; --ink:#f3ead6; --muted:#a39a85; --line:#2d2a21;
-  --ok:#5fcf9a; --warn:#e0b04a; --shadow:0 10px 28px rgba(0,0,0,.55);
+  --ok:#5fcf9a; --warn:#e0b04a; --shadow:0 10px 28px rgba(0,0,0,.72);
 }
 body{background:var(--bg)} .app{background:var(--bg)}
 .boot-mark{background:#000}
@@ -328,7 +328,7 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .cam-stage{position:relative;flex:1;overflow:hidden;touch-action:none;background:#111}
 .cam-stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cam-img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none!important;user-select:none;-webkit-user-drag:none}
-.cam-frame{position:absolute;left:50%;top:50%;width:min(92%,520px);aspect-ratio:1.586;transform:translate(-50%,-50%);border:3px solid #d9b24c;border-radius:12px;box-shadow:0 0 0 100vmax rgba(0,0,0,.55);pointer-events:none}
+.cam-frame{position:absolute;left:50%;top:50%;width:min(92%,520px);aspect-ratio:1.586;transform:translate(-50%,-50%);border:3px solid #d9b24c;border-radius:12px;box-shadow:0 0 0 100vmax rgba(0,0,0,.72);pointer-events:none}
 .cam-hint{text-align:center;padding:8px;font-size:14px;color:#ddd}
 .cam-zoom{padding:4px 24px}.cam-zoom input{width:100%}
 .cam-bar{display:flex;justify-content:space-around;align-items:center;padding:12px 8px 22px}
