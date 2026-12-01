@@ -304,18 +304,16 @@ async function workerFormView(id) {
         <div class="row" style="gap:12px">
           <div class="field" data-f="idFront" style="margin:0">
             <label>الوجه (أمام)</label>
-            <label class="upload ${id && w.idFront ? 'has' : ''}" id="up-front">
+            <div class="upload ${id && w.idFront ? 'has' : ''}" id="up-front" data-side="front" role="button" tabindex="0">
               <span class="uico">📷</span><span class="utext">${id && w.idFront ? 'صورة محفوظة — اضغط للتغيير' : 'التقط أو ارفع صورة'}</span>
-              <input type="file" accept="image/*" capture="environment" data-side="front">
-            </label>
+            </div>
             <div class="err"></div>
           </div>
           <div class="field" data-f="idBack" style="margin:0">
             <label>الضهر (خلف)</label>
-            <label class="upload ${id && w.idBack ? 'has' : ''}" id="up-back">
+            <div class="upload ${id && w.idBack ? 'has' : ''}" id="up-back" data-side="back" role="button" tabindex="0">
               <span class="uico">📷</span><span class="utext">${id && w.idBack ? 'صورة محفوظة — اضغط للتغيير' : 'التقط أو ارفع صورة'}</span>
-              <input type="file" accept="image/*" capture="environment" data-side="back">
-            </label>
+            </div>
             <div class="err"></div>
           </div>
         </div>
@@ -333,13 +331,11 @@ async function workerFormView(id) {
   document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go('#/workers');
 
   const photos = { front: null, back: null };
-  app.querySelectorAll('input[type=file]').forEach((input) => {
-    input.onchange = async () => {
-      const file = input.files && input.files[0];
-      if (!file) return;
-      const dataUrl = await downscale(file, 1400, 0.82);
-      photos[input.dataset.side] = dataUrl;
-      const box = input.closest('.upload');
+  app.querySelectorAll('.upload[data-side]').forEach((box) => {
+    box.onclick = async () => {
+      const dataUrl = await captureCard(box.dataset.side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة');
+      if (!dataUrl) return;
+      photos[box.dataset.side] = dataUrl;
       box.classList.add('has');
       box.querySelector('.uico')?.remove();
       let img = box.querySelector('img');
@@ -893,6 +889,93 @@ function confirmSheet(title, text, onYes, yesLabel) {
   document.body.appendChild(wrap);
   wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
   wrap.querySelector('[data-a="yes"]').onclick = async () => { wrap.remove(); await onYes(); };
+}
+
+/* تصوير البطاقة داخل إطار بحجم البطاقة وقص الصورة على حدودها قبل الرفع (أصغر حجم من غير ما الكتابة تتأثر) */
+const CARD_RATIO = 1.586, CARD_OUT_W = 1000, CARD_Q = 0.82;
+function captureCard(title) {
+  return new Promise((resolve) => {
+    const ov = document.createElement('div');
+    ov.className = 'cam-ov';
+    ov.innerHTML = `
+      <div class="cam-top"><button type="button" class="cam-x" data-a="cancel">إلغاء</button><span>${esc(title)}</span><span style="width:48px"></span></div>
+      <div class="cam-stage"><video playsinline muted autoplay></video><img class="cam-img" alt="" style="display:none"><div class="cam-frame"></div></div>
+      <div class="cam-hint">حط البطاقة جوه الإطار بحيث تملاه</div>
+      <div class="cam-zoom" style="display:none"><input type="range" min="1" max="4" step="0.01" value="1"></div>
+      <div class="cam-bar">
+        <button type="button" class="cam-alt" data-a="file">من الموبايل</button>
+        <button type="button" class="cam-shot" data-a="shot" aria-label="تصوير"></button>
+        <button type="button" class="cam-alt" data-a="ok" style="visibility:hidden">تم ✓</button>
+      </div>
+      <input type="file" accept="image/*" capture="environment" style="display:none">`;
+    document.body.appendChild(ov);
+    const q = (s) => ov.querySelector(s);
+    const video = q('video'), frame = q('.cam-frame'), stage = q('.cam-stage'), img = q('.cam-img'), fileIn = q('input[type=file]');
+    const zoomWrap = q('.cam-zoom'), zoom = zoomWrap.querySelector('input');
+    let stream = null, mode = 'cam', done = false;
+    const finish = (v) => { if (done) return; done = true; if (stream) stream.getTracks().forEach((t) => t.stop()); ov.remove(); resolve(v); };
+    const frameRect = () => { const s = stage.getBoundingClientRect(), f = frame.getBoundingClientRect(); return { x: f.left - s.left, y: f.top - s.top, w: f.width, h: f.height, sw: s.width, sh: s.height }; };
+    const outCanvas = (src, sx, sy, sw, sh) => {
+      const c = document.createElement('canvas');
+      c.width = Math.min(CARD_OUT_W, Math.round(sw)); c.height = Math.round(c.width / CARD_RATIO);
+      c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', CARD_Q);
+    };
+    // وضع تعديل صورة جاهزة: اسحب الصورة وكبّر لحد ما البطاقة تملا الإطار
+    let st = { s: 1, base: 1, x: 0, y: 0 };
+    const applyImg = () => { img.style.transform = `translate(${st.x}px,${st.y}px) scale(${st.s})`; };
+    const enterEdit = (src) => {
+      mode = 'edit';
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+      video.style.display = 'none';
+      img.onload = () => {
+        const r = frameRect();
+        st.base = Math.min(r.sw / img.naturalWidth, r.sh / img.naturalHeight);
+        st.s = st.base; zoom.value = 1;
+        st.x = (r.sw - img.naturalWidth * st.s) / 2; st.y = (r.sh - img.naturalHeight * st.s) / 2;
+        img.style.width = img.naturalWidth + 'px'; img.style.height = img.naturalHeight + 'px';
+        applyImg();
+      };
+      img.style.display = 'block'; img.src = src;
+      zoomWrap.style.display = ''; q('[data-a="shot"]').style.display = 'none';
+      const ok = q('[data-a="ok"]'); ok.style.visibility = 'visible';
+      q('.cam-hint').textContent = 'اسحب الصورة وكبّرها لحد ما البطاقة تملا الإطار';
+    };
+    zoom.oninput = () => {
+      const r = frameRect(), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      const ns = st.base * Number(zoom.value), k = ns / st.s;
+      st.x = cx - (cx - st.x) * k; st.y = cy - (cy - st.y) * k; st.s = ns; applyImg();
+    };
+    const pts = new Map();
+    stage.addEventListener('pointerdown', (e) => { if (mode !== 'edit') return; stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+    stage.addEventListener('pointermove', (e) => { if (mode !== 'edit' || !pts.has(e.pointerId)) return; const p = pts.get(e.pointerId); st.x += e.clientX - p[0]; st.y += e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]); applyImg(); });
+    const up = (e) => pts.delete(e.pointerId);
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    fileIn.onchange = () => {
+      const f = fileIn.files && fileIn.files[0]; if (!f) return;
+      const rd = new FileReader(); rd.onload = () => enterEdit(rd.result); rd.readAsDataURL(f);
+    };
+    ov.onclick = (e) => {
+      const a = e.target.closest('[data-a]'); if (!a) return;
+      const act = a.dataset.a;
+      if (act === 'cancel') finish(null);
+      else if (act === 'file') fileIn.click();
+      else if (act === 'shot') {
+        if (!video.videoWidth) return;
+        const r = frameRect(), vw = video.videoWidth, vh = video.videoHeight;
+        const s = Math.max(r.sw / vw, r.sh / vh), ox = (vw * s - r.sw) / 2, oy = (vh * s - r.sh) / 2;
+        finish(outCanvas(video, (r.x + ox) / s, (r.y + oy) / s, r.w / s, r.h / s));
+      } else if (act === 'ok') {
+        const r = frameRect();
+        finish(outCanvas(img, (r.x - st.x) / st.s, (r.y - st.y) / st.s, r.w / st.s, r.h / st.s));
+      }
+    };
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
+        .then((s) => { if (done) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; video.srcObject = s; video.play().catch(() => {}); })
+        .catch(() => { if (!done) fileIn.click(); });
+    } else fileIn.click();
+  });
 }
 
 /* تصغير الصورة قبل الرفع */
