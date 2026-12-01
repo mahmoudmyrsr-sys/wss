@@ -791,7 +791,10 @@ function validateWorker(body, existing) {
 
 // توحيد الحروف العربية المتشابهة (أ إ آ ← ا، ى ← ي، ة ← ه) وشيل التشكيل عشان البحث ما يفرقش
 function norm(t) {
-  return String(t || '').toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+  return String(t || '').toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim()
+    // الأسماء المركبة: "عبد العزيز" = "عبدالعزيز"، "ابو بكر" = "ابوبكر"، "حسام الدين" = "حساماليدين"
+    .replace(/(^| )(عبد|ابو|ابي|ام|ابن|بن|بنت) /g, '$1$2').replace(/(^| )(عبد|ابو|ابي|ام|ابن|بن|بنت) /g, '$1$2')
+    .replace(/ (الدين)(?= |$)/g, '$1');
 }
 function searchWorkers(q, by) {
   const term = norm(q);
