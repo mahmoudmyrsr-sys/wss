@@ -803,11 +803,11 @@ function viewerView() {
     <div class="pad" style="margin-top:14px">
       <div class="search light">
         <span class="ico">🔍</span>
-        <input id="vq" placeholder="اكتب الاسم أو الرقم القومي" value="${esc(state.q)}">
+        <input id="vq" placeholder="اكتب الاسم أو الرقم القومي أو اسم الشركة" value="${esc(state.q)}">
       </div>
       <p class="muted small" style="margin-top:8px">اضغط على العامل لعرض كل بياناته وصور البطاقة (بدون رقم الهاتف).</p>
       <div id="vresults" style="margin-top:14px">
-        <div class="empty"><div class="eico">🔎</div><p>ابحث بالاسم أو الرقم القومي.</p></div>
+        <div class="empty"><div class="eico">🔎</div><p>ابحث بالاسم أو الرقم القومي أو اسم الشركة.</p></div>
       </div>
     </div>
   </div>`;

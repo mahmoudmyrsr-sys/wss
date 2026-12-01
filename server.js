@@ -789,13 +789,17 @@ function validateWorker(body, existing) {
   };
 }
 
+// توحيد الحروف العربية المتشابهة (أ إ آ ← ا، ى ← ي، ة ← ه) وشيل التشكيل عشان البحث ما يفرقش
+function norm(t) {
+  return String(t || '').toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+}
 function searchWorkers(q, by) {
-  const term = q.toLowerCase();
+  const term = norm(q);
   const digits = q.replace(/\D/g, '');
   return db.workers.filter((w) => {
-    const nameHit = w.name.toLowerCase().includes(term);
+    const nameHit = norm(w.name).includes(term);
     const nidHit = digits.length >= 3 && w.nationalId.includes(digits);
-    const companyHit = (w.companyName || '').toLowerCase().includes(term);
+    const companyHit = norm(w.companyName).includes(term);
     if (by === 'name') return nameHit;
     if (by === 'nid') return nidHit;
     if (by === 'company') return companyHit;
