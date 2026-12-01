@@ -682,7 +682,7 @@ function renderAdminSearch(body) {
     box.innerHTML = `<p class="muted small">جاري البحث…</p>`;
     const res = await api(`/api/search?q=${encodeURIComponent(q)}&by=${state.by}`);
     box.innerHTML = res.count
-      ? `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
+      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
       : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج مطابقة.</p></div>`;
     box.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => go('#/worker/' + el.dataset.worker); });
   };
@@ -691,6 +691,11 @@ function renderAdminSearch(body) {
     c.onclick = () => { state.by = c.dataset.by; body.querySelectorAll('[data-by]').forEach((x) => x.classList.toggle('on', x === c)); run(); };
   });
   if (state.q.length >= 3) run();
+}
+
+function companyTotalsBox(list) {
+  if (!list || !list.length) return '';
+  return list.map((c) => `<div class="ctotal"><div class="ctotal-name">${esc(c.name)}</div><div class="ctotal-num"><b>${c.total}</b> عامل<span class="ctotal-sub">على رأس العمل ${c.active}${c.terminated ? ' · مفصول ' + c.terminated : ''}</span></div></div>`).join('');
 }
 
 function adminResultRow(w) {
@@ -821,7 +826,7 @@ function viewerView() {
     if (q.length < 3) { box.innerHTML = `<div class="empty"><div class="eico">🔎</div><p>اكتب 3 حروف على الأقل.</p></div>`; return; }
     const res = await api('/api/search?q=' + encodeURIComponent(q));
     box.innerHTML = res.count
-      ? res.results.map((w) => `
+      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map((w) => `
         <div class="worker" data-open="${w.id}" style="cursor:pointer">
           <div class="wavatar">${esc(initials(w.name))}</div>
           <div class="worker-main">

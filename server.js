@@ -594,7 +594,7 @@ async function handleApi(req, res, url) {
     const by = url.searchParams.get('by') || 'auto';
     const rows = searchWorkers(q, by).map(withPrevious);
     const mapped = session.role === 'viewer' ? rows.map(workerForViewer) : rows;
-    return sendJson(res, 200, { results: mapped, count: mapped.length, scope: session.role === 'viewer' ? 'limited' : 'full' });
+    return sendJson(res, 200, { results: mapped, count: mapped.length, companies: companyTotals(q, by), scope: session.role === 'viewer' ? 'limited' : 'full' });
   }
 
   /* ---------- لوحة التحكم (أنت) ---------- */
@@ -795,6 +795,19 @@ function norm(t) {
     // الأسماء المركبة: "عبد العزيز" = "عبدالعزيز"، "ابو بكر" = "ابوبكر"، "حسام الدين" = "حساماليدين"
     .replace(/(^| )(عبد|ابو|ابي|ام|ابن|بن|بنت) /g, '$1$2').replace(/(^| )(عبد|ابو|ابي|ام|ابن|بن|بنت) /g, '$1$2')
     .replace(/ (الدين)(?= |$)/g, '$1');
+}
+// لما الكلمة تطابق اسم شركة: إجمالي عمال كل شركة مطابقة (كل العمال في السجل، مش بس اللي ظهروا في النتيجة)
+function companyTotals(q, by) {
+  if (by === 'name' || by === 'nid') return [];
+  const term = norm(q); if (!term) return [];
+  const m = new Map();
+  for (const w of db.workers) {
+    const k = norm(w.companyName); if (!k || !k.includes(term)) continue;
+    const e = m.get(k) || { name: w.companyName, total: 0, active: 0, terminated: 0 };
+    e.total++; if ((w.status || 'active') === 'active') e.active++; else e.terminated++;
+    m.set(k, e);
+  }
+  return [...m.values()].sort((a, b) => b.total - a.total).slice(0, 10);
 }
 function searchWorkers(q, by) {
   const term = norm(q);

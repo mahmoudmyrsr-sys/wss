@@ -334,3 +334,8 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .cam-bar{display:flex;justify-content:space-around;align-items:center;padding:12px 8px 22px}
 .cam-alt{background:none;border:1px solid #666;color:#fff;border-radius:10px;padding:10px 12px;font-size:14px;min-width:92px}
 .cam-shot{width:68px;height:68px;border-radius:50%;background:#fff;border:5px solid #d9b24c}
+
+.ctotal{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 10px;padding:12px 14px;border:1px solid rgba(212,175,55,.55);border-radius:14px;background:rgba(212,175,55,.08)}
+.ctotal-name{font-weight:700;color:#f1d98a;font-size:14px}
+.ctotal-num{text-align:left;font-size:13px;color:#fff;white-space:nowrap}.ctotal-num b{font-size:22px;color:#f1d98a;margin-left:4px}
+.ctotal-sub{display:block;font-size:11px;color:#bbb;margin-top:2px}
