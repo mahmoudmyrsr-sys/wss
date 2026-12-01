@@ -597,6 +597,23 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { results: mapped, count: mapped.length, companies: companyTotals(q, by), scope: session.role === 'viewer' ? 'limited' : 'full' });
   }
 
+  /* ---------- بيانات المسؤول عن الشركة (الإدارة + حسابات البحث) ---------- */
+  const cm = /^\/api\/companies\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (cm && method === 'GET') {
+    if (!['viewer', 'admin'].includes(session.role)) return fail(res, 403, 'مش من حقك تشوف البيانات دي');
+    const u = db.users.find((x) => x.id === cm[1] && x.role === 'manager');
+    if (!u) return fail(res, 404, 'الشركة مش موجودة');
+    const ws = db.workers.filter((w) => w.companyId === u.id);
+    const company = {
+      id: u.id, companyName: u.companyName || '', companyAddress: u.companyAddress || '',
+      managerName: u.name || '', nationalId: u.nationalId || '', residence: u.residence || '', email: u.email || '',
+      createdAt: u.createdAt || null, active: u.active !== false,
+      workers: ws.length, workersActive: ws.filter((w) => (w.status || 'active') === 'active').length
+    };
+    if (session.role === 'admin') company.phone = u.phone || '';   // رقم الهاتف للإدارة فقط
+    return sendJson(res, 200, { company });
+  }
+
   /* ---------- لوحة التحكم (أنت) ---------- */
 
   /* ---------- الإشعارات ---------- */
@@ -803,11 +820,11 @@ function companyTotals(q, by) {
   const m = new Map();
   for (const w of db.workers) {
     const k = norm(w.companyName); if (!k || !k.includes(term)) continue;
-    const e = m.get(k) || { name: w.companyName, total: 0, active: 0, terminated: 0 };
-    e.total++; if ((w.status || 'active') === 'active') e.active++; else e.terminated++;
+    const e = m.get(k) || { name: w.companyName, total: 0, active: 0, terminated: 0, ids: {} };
+    e.ids[w.companyId] = (e.ids[w.companyId] || 0) + 1; e.total++; if ((w.status || 'active') === 'active') e.active++; else e.terminated++;
     m.set(k, e);
   }
-  return [...m.values()].sort((a, b) => b.total - a.total).slice(0, 10);
+  return [...m.values()].map((e) => { const ids = Object.keys(e.ids).sort((a, b) => e.ids[b] - e.ids[a]); delete e.ids; e.companyId = ids[0] || null; return e; }).sort((a, b) => b.total - a.total).slice(0, 10);
 }
 function searchWorkers(q, by) {
   const term = norm(q);

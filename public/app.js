@@ -389,6 +389,41 @@ async function workerFormView(id) {
   };
 }
 
+async function companyView(id) {
+  const { company: c } = await api('/api/companies/' + id);
+  const isViewer = state.user.role === 'viewer';
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">بيانات المسؤول عن الشركة</div>
+        <span style="width:50px"></span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="detail-head">
+        <div class="wavatar">${esc(initials(c.companyName))}</div>
+        <div>
+          <div style="font-size:18px; font-weight:700">${esc(c.companyName)}</div>
+          <div class="muted small">${c.workers} عامل · على رأس العمل ${c.workersActive}</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      ${kv('اسم المسؤول', c.managerName)}
+      ${kv('الرقم القومي', c.nationalId || '—')}
+      ${kv('محل الإقامة', c.residence || '—')}
+      ${isViewer ? '' : kv('رقم الهاتف', c.phone || '—')}
+      ${kv('البريد الإلكتروني', c.email || '—')}
+      ${kv('عنوان الشركة', c.companyAddress || '—')}
+      ${kv('حالة الحساب', c.active ? 'مفعّل' : 'موقوف')}
+      ${kv('تاريخ التسجيل', c.createdAt ? fmtDate(c.createdAt) : '—')}
+    </div>
+    <div style="height:30px"></div>
+  </div>`;
+  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(state.user.role === 'admin' ? '#/admin' : '#/search');
+}
+
 async function workerDetailView(id) {
   const { worker: w } = await api('/api/workers/' + id);
   app.innerHTML = `
@@ -685,6 +720,7 @@ function renderAdminSearch(body) {
       ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
       : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج مطابقة.</p></div>`;
     box.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => go('#/worker/' + el.dataset.worker); });
+    box.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
   };
   input.oninput = () => { clearTimeout(input._t); input._t = setTimeout(run, 260); };
   body.querySelectorAll('[data-by]').forEach((c) => {
@@ -695,7 +731,7 @@ function renderAdminSearch(body) {
 
 function companyTotalsBox(list) {
   if (!list || !list.length) return '';
-  return list.map((c) => `<div class="ctotal"><div class="ctotal-name">${esc(c.name)}</div><div class="ctotal-num"><b>${c.total}</b> عامل<span class="ctotal-sub">على رأس العمل ${c.active}${c.terminated ? ' · مفصول ' + c.terminated : ''}</span></div></div>`).join('');
+  return list.map((c) => `<div class="ctotal" ${c.companyId ? `data-company="${esc(c.companyId)}" style="cursor:pointer"` : ''}><div class="ctotal-name">${esc(c.name)}${c.companyId ? '<span class="ctotal-sub">بيانات المسؤول ‹</span>' : ''}</div><div class="ctotal-num"><b>${c.total}</b> عامل<span class="ctotal-sub">على رأس العمل ${c.active}${c.terminated ? ' · مفصول ' + c.terminated : ''}</span></div></div>`).join('');
 }
 
 function adminResultRow(w) {
@@ -724,7 +760,7 @@ function renderCompanies(body, data) {
         <div class="worker" style="align-items:flex-start">
           <div class="wavatar">${esc(initials(c.companyName))}</div>
           <div class="worker-main">
-            <div class="worker-name">${esc(c.companyName)}</div>
+            <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}</div>
             <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
             <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
@@ -734,6 +770,7 @@ function renderCompanies(body, data) {
         </div>`).join('') : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`}
     </div>`;
   body.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
+  body.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
 }
 
 function renderAccounts(body, data) {
@@ -841,6 +878,7 @@ function viewerView() {
         </div>`).join('')
       : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج.</p></div>`;
     box.querySelectorAll('[data-open]').forEach((el) => { el.onclick = (ev) => { if (ev.target.closest('.scard')) return; go('#/worker/' + el.dataset.open); }; });
+    box.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
     box.querySelectorAll('[data-cardsave]').forEach((b) => {
       b.onclick = async () => {
         const id = b.dataset.cardsave;
@@ -1031,6 +1069,7 @@ async function router() {
     if (parts[0] === 'worker' && parts[1] === 'new' && state.user.role === 'manager') return workerFormView(null);
     if (parts[0] === 'worker' && parts[2] === 'edit' && state.user.role === 'manager') return workerFormView(parts[1]);
     if (parts[0] === 'worker' && parts[1]) return workerDetailView(parts[1]);
+    if (parts[0] === 'company' && parts[1] && ['admin', 'viewer'].includes(state.user.role)) return companyView(parts[1]);
     if (parts[0] === 'admin' && state.user.role === 'admin') return adminView();
     if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();
   } catch (err) {
