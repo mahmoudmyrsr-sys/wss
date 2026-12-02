@@ -723,7 +723,7 @@ async function renderTermsLog(body) {
 
 async function renderSearchLog(body) {
   const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
-  const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة' };
+  const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
   const load = async () => {
     const p = new URLSearchParams();
     if (f.user) p.set('user', f.user);
@@ -735,7 +735,7 @@ async function renderSearchLog(body) {
   const draw = async () => {
     const d = await load();
     const row = (e) => {
-      const what = e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
+      const what = e.kind === 'deleted' ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
         : e.kind === 'photo' ? `${esc(e.worker)} · ${e.side === 'back' ? 'ضهر' : 'وش'} البطاقة`
         : e.kind === 'open' ? `${esc(e.worker)} · ${esc(e.company || '')}`
         : esc(e.company || '');
@@ -926,6 +926,7 @@ function renderAccounts(body, data) {
           </div>
           <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="switch ${v.active ? 'on' : ''}" data-user="${v.id}" data-active="${v.active}" aria-label="تشغيل/إيقاف"></button><span class="scard-hint" style="margin:0">الحساب</span></div>
           <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="switch ${v.canEditCard ? 'on' : ''}" data-cardperm="${v.id}" data-on="${v.canEditCard}" aria-label="صلاحية كارنيه البحث"></button><span class="scard-hint" style="margin:0">تعديل الكارنيه</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="btn btn-ghost btn-sm" data-delviewer="${v.id}" data-name="${esc(v.name)}" style="color:#e05a4f;padding:6px 10px">حذف</button></div>
         </div>`).join('')}
     </div>`;
 
@@ -946,6 +947,19 @@ function renderAccounts(body, data) {
     }
   };
 
+  body.querySelectorAll('[data-delviewer]').forEach((b) => {
+    b.onclick = () => {
+      const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+      wrap.innerHTML = `<div class="sheet"><h3>حذف حساب البحث</h3><p style="line-height:1.9;margin:8px 0">هتحذف حساب «${esc(b.dataset.name)}» نهائيا وهيفقد الدخول فورا. سجل البحث الخاص بيه هيفضل محفوظ. متأكد؟</p><div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-ghost" id="dv-no" style="flex:1">إلغاء</button><button class="btn btn-red" id="dv-yes" style="flex:1">نعم، احذف</button></div></div>`;
+      document.body.appendChild(wrap);
+      wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+      wrap.querySelector('#dv-no').onclick = () => wrap.remove();
+      wrap.querySelector('#dv-yes').onclick = async () => {
+        try { await api('/api/admin/users/' + b.dataset.delviewer, { method: 'DELETE' }); wrap.remove(); toast('تم حذف الحساب'); adminView(); }
+        catch (err) { toast(err.message || 'تعذر الحذف', true); }
+      };
+    };
+  });
   body.querySelectorAll('[data-cardperm]').forEach((sw) => {
     sw.onclick = async () => {
       const on = sw.dataset.on !== 'true';

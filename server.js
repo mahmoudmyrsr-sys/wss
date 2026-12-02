@@ -814,7 +814,7 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/admin/searchlog.csv' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     for (const k of [...pendingSearch.keys()]) logFlush(k);
-    const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة' };
+    const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
     return csvSend('search-log', ['الوقت (توقيت القاهرة)', 'حساب البحث', 'العملية', 'كلمة البحث', 'عدد النتائج', 'العامل', 'الشركة'],
       readSearchLog().reverse().map((e) => [cairo(e.t), e.user, KIND[e.kind] || e.kind, e.q || '', e.n == null ? '' : e.n, e.worker || '', e.company || '']));
   }
@@ -874,6 +874,18 @@ async function handleApi(req, res, url) {
     if (body.active === false) user.sessionsValidFrom = Date.now();
     saveDbNow();
     return sendJson(res, 200, { user: publicUser(user) });
+  }
+
+  if (userMatch && method === 'DELETE') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const user = db.users.find((u) => u.id === userMatch[1]);
+    if (!user) return fail(res, 404, 'الحساب غير موجود');
+    if (user.role !== 'viewer') return fail(res, 400, 'الحذف متاح لحسابات البحث فقط');
+    logFlush(user.id);
+    db.users = db.users.filter((u) => u.id !== user.id);
+    logWrite({ t: new Date().toISOString(), uid: user.id, user: user.name || '', kind: 'deleted', q: 'اتحذف الحساب بواسطة الإدارة' });
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
   }
 
   if (pathname === '/api/admin/export.csv' && method === 'GET') {
