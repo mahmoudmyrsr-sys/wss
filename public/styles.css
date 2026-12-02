@@ -343,3 +343,7 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .terms-row{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.7;cursor:pointer}
 .terms-row input{width:22px;height:22px;flex:none;accent-color:#d4af37}
 .terms-link{color:#d4af37;text-decoration:underline;font-weight:700}
+.tabs{overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto; white-space:nowrap; padding:10px 14px}
+.input{box-sizing:border-box; max-width:100%; min-width:0; padding:11px 12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink)}

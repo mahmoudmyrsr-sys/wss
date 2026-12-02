@@ -61,6 +61,37 @@ function saveDbNow() {
 
 const uid = () => crypto.randomUUID();
 
+/* ---------- سجل البحث: كل بحث/فتح بيانات من حسابات البحث، بيتكتب في السيرفر (إضافة فقط) ---------- */
+const SEARCHLOG_FILE = path.join(DATA_DIR, 'searchlog.jsonl');
+const pendingSearch = new Map();
+function logWrite(entry) {
+  try { fs.appendFileSync(SEARCHLOG_FILE, JSON.stringify(entry) + '\n'); } catch (e) { console.error('[searchlog] write failed'); }
+}
+function logFlush(userId) {
+  const p = pendingSearch.get(userId);
+  if (!p) return;
+  clearTimeout(p.timer); pendingSearch.delete(userId); logWrite(p.entry);
+}
+function logSearch(session, q, by, n) {
+  const entry = { t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'search', q, by, n };
+  const old = pendingSearch.get(session.id);
+  if (old) clearTimeout(old.timer);
+  // بنكتب آخر كلمة بحث بعد ما المستخدم يوقف كتابة 4 ثواني (علشان مانسجلش كل حرف)
+  const timer = setTimeout(() => logFlush(session.id), 4000);
+  pendingSearch.set(session.id, { entry, timer });
+}
+function logOpen(session, kind, extra) {
+  logFlush(session.id);
+  logWrite(Object.assign({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind }, extra));
+}
+function readSearchLog() {
+  let txt = '';
+  try { txt = fs.readFileSync(SEARCHLOG_FILE, 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of txt.split('\n')) { if (!line) continue; try { out.push(JSON.parse(line)); } catch {} }
+  return out;
+}
+
 /* ------------------------------- الأمان ------------------------------- */
 
 function hashPassword(password, salt) {
@@ -443,6 +474,8 @@ async function handleApi(req, res, url) {
         return { id: w.id, updatedAt: w.updatedAt || w.createdAt, record: rec, owner: { name: c.name || '', phone: c.phone || '', email: c.email || '' }, front: w.idFront ? path.basename(w.idFront) : null, back: w.idBack ? path.basename(w.idBack) : null };
       }) });
     }
+    if (pathname === '/api/sync/terms') return sendJson(res, 200, { items: db.users.filter((u) => u.role === 'manager').map((u) => ({ company: u.companyName, manager: u.name, nationalId: u.nationalId, acceptedAt: u.termsAcceptedAt || '', version: u.termsVersion || '' })) });
+    if (pathname === '/api/sync/searchlog') { for (const k of [...pendingSearch.keys()]) logFlush(k); return sendJson(res, 200, { items: readSearchLog() }); }
     const sp = /^\/api\/sync\/photo\/([A-Za-z0-9._-]+)$/.exec(pathname);
     if (sp) {
       const abs = path.join(UPLOAD_DIR, path.basename(sp[1]));
@@ -518,6 +551,7 @@ async function handleApi(req, res, url) {
     const allowed = session.role === 'admin' || (session.role === 'manager' && worker.companyId === session.id) || (session.role === 'viewer' && method === 'GET');
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف السجل ده');
 
+    if (method === 'GET' && session.role === 'viewer') logOpen(session, 'open', { wid: worker.id, worker: worker.name, company: worker.companyName });
     if (method === 'GET') return sendJson(res, 200, { worker: session.role === 'viewer' ? workerForViewer(withPrevious(worker)) : worker });
     if (method === 'DELETE') {
       if (session.role !== 'admin') return fail(res, 403, 'الحذف النهائي متاح للإدارة فقط');
@@ -570,6 +604,7 @@ async function handleApi(req, res, url) {
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const file = photoMatch[2] === 'front' ? worker.idFront : worker.idBack;
     if (!file) return fail(res, 404, 'الصورة غير موجودة');
+    if (session.role === 'viewer') logOpen(session, 'photo', { wid: worker.id, worker: worker.name, company: worker.companyName, side: photoMatch[2] });
     const abs = path.join(UPLOAD_DIR, path.basename(file));
     try {
       const data = await fsp.readFile(abs);
@@ -607,6 +642,7 @@ async function handleApi(req, res, url) {
     if (q.length < 3) return sendJson(res, 200, { results: [], count: 0, note: 'اكتب 3 حروف على الأقل' });
     const by = url.searchParams.get('by') || 'auto';
     const rows = searchWorkers(q, by).map(withPrevious);
+    if (session.role === 'viewer') logSearch(session, q, by, rows.length);
     const mapped = session.role === 'viewer' ? rows.map(workerForViewer) : rows;
     return sendJson(res, 200, { results: mapped, count: mapped.length, companies: companyTotals(q, by), scope: session.role === 'viewer' ? 'limited' : 'full' });
   }
@@ -624,6 +660,7 @@ async function handleApi(req, res, url) {
       createdAt: u.createdAt || null, active: u.active !== false,
       workers: ws.length, workersActive: ws.filter((w) => (w.status || 'active') === 'active').length
     };
+    if (session.role === 'viewer') logOpen(session, 'company', { company: u.companyName || '' });
     if (session.role === 'admin') company.phone = u.phone || '';   // رقم الهاتف للإدارة فقط
     return sendJson(res, 200, { company });
   }
@@ -715,6 +752,53 @@ async function handleApi(req, res, url) {
     db.resets.forEach((r) => { if (r.status === 'open' && r.userId === u.id) { r.status = 'done'; r.doneAt = u.passwordResetAt; } });
     saveDbNow();
     return sendJson(res, 200, { tempPassword: temp, name: u.name, companyName: u.companyName || '', email: u.email, phone: u.phone || '' });
+  }
+
+  if (pathname === '/api/admin/searchlog' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    for (const k of [...pendingSearch.keys()]) logFlush(k);
+    const sp = url.searchParams;
+    const uidF = sp.get('user') || '';
+    const qF = norm(clean(sp.get('q') || '', 60));
+    const from = sp.get('from') ? Date.parse(sp.get('from')) : 0;
+    const to = sp.get('to') ? Date.parse(sp.get('to')) : Infinity;
+    const all = readSearchLog();
+    const items = all.filter((e) => {
+      const t = Date.parse(e.t);
+      if (uidF && e.uid !== uidF) return false;
+      if (t < from || t > to) return false;
+      if (qF && !norm([e.worker, e.company, e.q].filter(Boolean).join(' ')).includes(qF)) return false;
+      return true;
+    }).reverse();
+    const users = db.users.filter((u) => u.role === 'viewer').map((u) => ({ id: u.id, name: u.name }));
+    return sendJson(res, 200, { items: items.slice(0, 300), total: items.length, all: all.length, users });
+  }
+
+  const cairo = (iso) => { try { return new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Cairo', hour12: false }); } catch { return iso; } };
+  const csvCell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const csvSend = (name, head, rows) => {
+    res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}-${new Date().toISOString().slice(0, 10)}.csv"`, 'cache-control': 'no-store' });
+    return res.end('\uFEFF' + [head.map(csvCell).join(',')].concat(rows.map((r) => r.map(csvCell).join(','))).join('\r\n'));
+  };
+  const termsRows = () => db.users.filter((u) => u.role === 'manager').map((u) => ({
+    id: u.id, companyName: u.companyName || '', manager: u.name || '', nationalId: u.nationalId || '', email: u.email || '',
+    acceptedAt: u.termsAcceptedAt || null, version: u.termsVersion || null, registeredAt: u.createdAt || null
+  })).sort((a, b) => String(b.acceptedAt || '').localeCompare(String(a.acceptedAt || '')));
+  if (pathname === '/api/admin/terms' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    return sendJson(res, 200, { items: termsRows(), currentVersion: TERMS_VERSION });
+  }
+  if (pathname === '/api/admin/terms.csv' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    return csvSend('terms-acceptance', ['الشركة', 'المسؤول', 'الرقم القومي', 'الإيميل', 'تاريخ ووقت الموافقة (توقيت القاهرة)', 'وقت الموافقة (UTC)', 'رقم نسخة الشروط', 'تاريخ التسجيل'],
+      termsRows().map((t) => [t.companyName, t.manager, t.nationalId, t.email, t.acceptedAt ? cairo(t.acceptedAt) : 'لم يوافق بعد', t.acceptedAt || '', t.version || '', t.registeredAt ? cairo(t.registeredAt) : '']));
+  }
+  if (pathname === '/api/admin/searchlog.csv' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    for (const k of [...pendingSearch.keys()]) logFlush(k);
+    const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة' };
+    return csvSend('search-log', ['الوقت (توقيت القاهرة)', 'حساب البحث', 'العملية', 'كلمة البحث', 'عدد النتائج', 'العامل', 'الشركة'],
+      readSearchLog().reverse().map((e) => [cairo(e.t), e.user, KIND[e.kind] || e.kind, e.q || '', e.n == null ? '' : e.n, e.worker || '', e.company || '']));
   }
 
   if (pathname === '/api/admin/overview' && method === 'GET') {

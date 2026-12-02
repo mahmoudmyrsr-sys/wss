@@ -700,6 +700,62 @@ async function resetFor(userId, who) {
   }, 'إصدار');
 }
 
+async function renderTermsLog(body) {
+  const { items, currentVersion } = await api('/api/admin/terms');
+  const fm = (iso) => iso ? new Date(iso).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  body.innerHTML = `<div class="section-title"><span>موافقات الشروط والأحكام</span><span class="count">${items.length}</span></div>
+    <div class="pad">
+      <p class="muted small" style="margin-bottom:10px">كل مدير شركة وافق على الشروط، بتاريخ ووقت الموافقة (توقيت القاهرة) ورقم نسخة الشروط. النسخة الحالية: ${esc(currentVersion)}.</p>
+      <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="terms-back" style="flex:1">‹ سجل البحث</button><a class="btn btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none" href="/api/admin/terms.csv" download>تحميل القائمة (CSV)</a></div>
+      ${items.map((t) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.companyName)}</b><span class="muted small">${t.version ? 'نسخة ' + esc(t.version) : ''}</span></div><div class="muted small" style="margin-top:2px">${esc(t.manager)}</div><div style="margin-top:6px;${t.acceptedAt ? '' : 'color:#e0a030'}">${t.acceptedAt ? 'وافق: ' + fm(t.acceptedAt) : 'لم يوافق بعد'}</div></div>`).join('') || '<div class="empty"><p>مفيش شركات.</p></div>'}
+    </div>`;
+  document.getElementById('terms-back').onclick = () => renderSearchLog(body);
+}
+
+async function renderSearchLog(body) {
+  const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
+  const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة' };
+  const load = async () => {
+    const p = new URLSearchParams();
+    if (f.user) p.set('user', f.user);
+    if (f.q) p.set('q', f.q);
+    if (f.from) p.set('from', new Date(f.from + 'T00:00:00').toISOString());
+    if (f.to) p.set('to', new Date(f.to + 'T23:59:59').toISOString());
+    return api('/api/admin/searchlog?' + p.toString());
+  };
+  const draw = async () => {
+    const d = await load();
+    const row = (e) => {
+      const what = e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
+        : e.kind === 'photo' ? `${esc(e.worker)} · ${e.side === 'back' ? 'ضهر' : 'وش'} البطاقة`
+        : e.kind === 'open' ? `${esc(e.worker)} · ${esc(e.company || '')}`
+        : esc(e.company || '');
+      return `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(e.user)}</b><span class="muted small">${esc(KIND[e.kind] || e.kind)}</span></div><div style="margin-top:4px">${what}</div><div class="muted small" style="margin-top:4px">${new Date(e.t).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div></div>`;
+    };
+    document.getElementById('log-list').innerHTML = (d.items.length ? d.items.map(row).join('') : '<div class="empty"><div class="eico">📋</div><p>مفيش سجلات بالفلاتر دي.</p></div>')
+      + (d.total > d.items.length ? `<p class="muted small" style="text-align:center">معروض آخر ${d.items.length} من ${d.total}. ضيّق الفلتر لتشوف الباقي.</p>` : '');
+    document.getElementById('log-count').textContent = d.total;
+    const sel = document.getElementById('log-user');
+    if (sel.options.length <= 1) d.users.forEach((u) => { const o = document.createElement('option'); o.value = u.id; o.textContent = u.name; sel.appendChild(o); });
+    sel.value = f.user;
+  };
+  body.innerHTML = `<div class="section-title"><span>سجل البحث</span><span class="count" id="log-count">…</span></div>
+    <div class="pad">
+      <div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn btn-ghost btn-sm" id="log-terms" style="flex:1">موافقات الشروط</button><a class="btn btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none" href="/api/admin/searchlog.csv" download>تحميل السجل (CSV)</a></div>
+      <p class="muted small" style="margin-bottom:10px">كل بحث أو فتح بيانات/صور من حسابات البحث بيتسجل تلقائياً في السيرفر ومحدش يقدر يمسحه.</p>
+      <select id="log-user" class="input" style="width:100%;margin-bottom:8px"><option value="">كل حسابات البحث</option></select>
+      <input id="log-q" class="input" placeholder="اسم العامل أو الشركة أو كلمة البحث" value="${esc(f.q)}" style="width:100%;margin-bottom:8px">
+      <div style="display:flex;gap:8px;margin-bottom:12px"><input id="log-from" type="date" class="input" value="${f.from}" style="flex:1"><input id="log-to" type="date" class="input" value="${f.to}" style="flex:1"></div>
+      <div id="log-list"><div class="empty">تحميل…</div></div>
+    </div>`;
+  document.getElementById('log-terms').onclick = () => renderTermsLog(body);
+  document.getElementById('log-user').onchange = (e) => { f.user = e.target.value; draw(); };
+  let tm; document.getElementById('log-q').oninput = (e) => { f.q = e.target.value.trim(); clearTimeout(tm); tm = setTimeout(draw, 400); };
+  document.getElementById('log-from').onchange = (e) => { f.from = e.target.value; draw(); };
+  document.getElementById('log-to').onchange = (e) => { f.to = e.target.value; draw(); };
+  draw();
+}
+
 async function renderResets(body) {
   body.innerHTML = '<div class="empty">تحميل…</div>';
   const { items } = await api('/api/admin/resets');
@@ -733,12 +789,14 @@ async function adminView() {
       <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
+      <button class="tab ${state.tab === 'log' ? 'on' : ''}" data-tab="log">السجل</button>
       <button class="tab ${state.tab === 'resets' ? 'on' : ''}" data-tab="resets">استرجاع${data.stats.resets ? ' (' + data.stats.resets + ')' : ''}</button>
     </div>
     <div id="admin-body"></div>
   </div>`;
 
   document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
+  { const on = document.querySelector('.tab.on'); if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   document.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => { state.tab = b.dataset.tab; adminView(); };
   });
@@ -748,6 +806,7 @@ async function adminView() {
   if (state.tab === 'accounts') renderAccounts(body, data);
   if (state.tab === 'notify') renderNotify(body);
   if (state.tab === 'resets') renderResets(body);
+  if (state.tab === 'log') renderSearchLog(body);
 }
 
 function renderAdminSearch(body) {
