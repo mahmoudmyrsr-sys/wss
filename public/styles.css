@@ -353,3 +353,12 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .pw-wrap input{width:100%;padding-left:48px !important}
 .pw-eye{position:absolute;left:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:flex;align-items:center;justify-content:center;background:transparent;border:0;color:#a89a72;cursor:pointer;border-radius:10px;padding:0}
 .pw-eye.on{color:var(--gold,#d4af37)}
+
+/* كارنيه بحث منتهي: الكارت أحمر */
+.worker.card-exp{background:#fdeaea;border:1.5px solid #e0584e;box-shadow:0 4px 14px rgba(224,88,78,.18)}
+.worker.card-exp .worker-name{color:#a81226}
+.worker.card-exp .wavatar{background:#f6c9c5;color:#a81226}
+
+.worker.card-exp{background:#2a1313 !important;border:1.5px solid #c2453d !important;box-shadow:0 4px 16px rgba(194,69,61,.25) !important}
+.worker.card-exp .worker-name{color:#ff9a94 !important}
+.worker.card-exp .wavatar{background:#4a1d1a !important;color:#ff9a94 !important}

@@ -621,8 +621,15 @@ async function handleApi(req, res, url) {
     if (!worker) return fail(res, 404, 'العامل غير موجود');
     if (worker.companyId !== session.id) return fail(res, 403, 'مش من حقك تعدل سجل الشركة دي');
     if ((worker.status || 'active') === 'terminated') return fail(res, 409, 'العامل مفصول بالفعل');
+    const tb = await readBody(req).catch(() => ({}));
+    let tAt = new Date().toISOString();
+    if (tb && typeof tb.terminatedAt === 'string' && tb.terminatedAt) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(tb.terminatedAt) || isNaN(new Date(tb.terminatedAt + 'T00:00:00Z'))) return fail(res, 400, 'تاريخ الفصل غير صحيح', 'terminatedAt');
+      if (tb.terminatedAt > new Date(Date.now() + 14 * 3600000).toISOString().slice(0, 10)) return fail(res, 400, 'تاريخ الفصل مينفعش يكون في المستقبل', 'terminatedAt');
+      tAt = tb.terminatedAt + 'T10:00:00.000Z';
+    }
     worker.status = 'terminated';
-    worker.terminatedAt = new Date().toISOString();
+    worker.terminatedAt = tAt;
     worker.terminatedBy = session.name;
     saveDbNow();
     return sendJson(res, 200, { worker });
@@ -912,12 +919,13 @@ async function handleApi(req, res, url) {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     const q = clean(url.searchParams.get('q') || '', 60);
     const rows = q ? searchWorkers(q, url.searchParams.get('by') || 'auto') : db.workers;
-    const head = ['الاسم', 'الوظيفة', 'الرقم القومي', 'الإقامة', 'السكن', 'الحالة الاجتماعية', 'الهاتف', 'الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث'];
+    const head = ['الاسم', 'الوظيفة', 'الرقم القومي', 'الإقامة', 'السكن', 'الحالة الاجتماعية', 'الهاتف', 'الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث', 'الحالة الوظيفية', 'تاريخ الفصل'];
     const cardLabel = (w) => { if (!w.searchCardExpiry) return 'غير مسجل'; const d = Math.round((new Date(w.searchCardExpiry + 'T00:00:00Z') - Date.now()) / 86400000); return d < 0 ? 'منتهي' : d <= 60 ? 'ينتهي قريبا' : 'ساري'; };
     const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const csv = '\uFEFF' + [head.map(cell).join(',')].concat(rows.map((w) => [
       w.name, w.job, w.nationalId, w.residence, w.address, w.maritalStatus, w.phone, w.companyName,
-      new Date(w.createdAt).toLocaleDateString('ar-EG'), w.searchCardExpiry || '', cardLabel(w)
+      new Date(w.createdAt).toLocaleDateString('ar-EG'), w.searchCardExpiry || '', cardLabel(w),
+      (w.status || 'active') === 'terminated' ? 'مفصول' : 'على رأس العمل', w.terminatedAt ? String(w.terminatedAt).slice(0, 10) : ''
     ].map(cell).join(','))).join('\r\n');
     res.writeHead(200, {
       'content-type': 'text/csv; charset=utf-8',

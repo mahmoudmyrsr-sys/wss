@@ -335,14 +335,14 @@ async function workersView() {
 
 function workerRow(w) {
   return `
-  <div class="worker" data-worker="${w.id}">
+  <div class="worker${expCls(w)}" data-worker="${w.id}">
     <div class="wavatar">${esc(initials(w.name))}</div>
     <div class="worker-main">
       <div class="worker-name">${esc(w.name)}</div>
       <div class="worker-meta">${esc(w.job)} · ${esc(w.nationalId)}</div>
       <div class="worker-meta">${esc(w.residence || '')}</div>
       <div class="worker-meta">${esc(w.address || '')}</div>
-      ${searchCardChip(w)}
+      ${searchCardChip(w)}${statusChip(w)}
     </div>
     <div class="chev">›</div>
   </div>`;
@@ -462,15 +462,22 @@ async function workerFormView(id) {
 
   const term = document.getElementById('termbtn');
   if (term) term.onclick = () => {
-    confirmSheet('تسجيل فصل العامل؟', `${w.name} هيتشال من قائمة العاملين الحاليين، وسجله وصور بطاقته هتفضل محفوظة وبتظهر للإدارة والبحث بحالة «مفصول».`, async () => {
+    const today = new Date(); today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+    const iso = today.toISOString().slice(0, 10);
+    const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet"><h3>تسجيل فصل العامل؟</h3><p>${esc(w.name)} هيتشال من قائمة العاملين الحاليين، وسجله وصور بطاقته هتفضل محفوظة وبتظهر للإدارة والبحث بحالة «مفصول».</p>
+      <label class="scard-hint" style="display:block;font-weight:700;margin-top:6px">تاريخ الفصل</label>
+      <input id="termDate" type="date" value="${iso}" max="${iso}" style="width:100%;padding:11px 12px;border:1px solid #dfe6ee;border-radius:12px;margin:6px 0 12px;font:inherit">
+      <button class="btn btn-danger" data-a="yes">تسجيل الفصل</button><button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button></div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
+    wrap.querySelector('[data-a="yes"]').onclick = async () => {
+      const d = wrap.querySelector('#termDate').value;
       try {
-        await api('/api/workers/' + id + '/terminate', { method: 'POST' });
-        toast('تم تسجيل فصل العامل');
-        go('#/workers');
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
+        await api('/api/workers/' + id + '/terminate', { method: 'POST', body: { terminatedAt: d } });
+        wrap.remove(); toast('تم تسجيل فصل العامل'); go('#/workers');
+      } catch (err) { toast(err.message, true); }
+    };
   };
 }
 
@@ -580,6 +587,11 @@ function searchCardChip(w){
   const st=cardState(w);
   if(st.k==='none') return '';
   return `<div class="worker-meta"><span class="chip2 ${st.cls}">كارنيه البحث: ${esc(st.label)}</span></div>`;
+}
+function expCls(w){ return cardState(w).k==='exp' ? ' card-exp' : ''; }
+function statusChip(w){
+  if((w.status||'active')==='terminated') return `<div class="worker-meta"><span class="chip2 exp">مفصول${w.terminatedAt?' بتاريخ '+fmtDate(w.terminatedAt):''}</span></div>`;
+  return `<div class="worker-meta"><span class="chip2 ok">على رأس العمل</span></div>`;
 }
 async function saveCard(id, val){
   const r = await api(`/api/workers/${id}/search-card`, { method:'PUT', body:{ searchCardExpiry: val || null } });
@@ -889,7 +901,7 @@ function companyTotalsBox(list) {
 
 function adminResultRow(w) {
   return `
-  <div class="worker" data-worker="${w.id}">
+  <div class="worker${expCls(w)}" data-worker="${w.id}">
     <div class="wavatar">${esc(initials(w.name))}</div>
     <div class="worker-main">
       <div class="worker-name">${esc(w.name)}</div>
@@ -898,7 +910,7 @@ function adminResultRow(w) {
       <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
       <div class="worker-meta">الإقامة: ${esc(w.residence || '—')}</div>
       <div class="worker-meta">السكن: ${esc(w.address || '—')}</div>
-      ${searchCardChip(w)}
+      ${searchCardChip(w)}${statusChip(w)}
       ${statusBadges(w)}
     </div>
     <div class="chev">›</div>
@@ -1031,14 +1043,14 @@ function viewerView() {
     const res = await api('/api/search?q=' + encodeURIComponent(q));
     box.innerHTML = res.count
       ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map((w) => `
-        <div class="worker" data-open="${w.id}" style="cursor:pointer">
+        <div class="worker${expCls(w)}" data-open="${w.id}" style="cursor:pointer">
           <div class="wavatar">${esc(initials(w.name))}</div>
           <div class="worker-main">
             <div class="worker-name">${esc(w.name)}</div>
             <div class="worker-meta">${esc(w.companyName)} · ${esc(w.job)}</div>
             <div class="worker-meta">${esc(w.companyAddress || '')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
-            ${searchCardChip(w)}
+            ${searchCardChip(w)}${statusChip(w)}
             ${canEditCard() ? `<div class="scard" style="margin-top:8px"><input type="date" data-cardinput="${w.id}" value="${esc(w.searchCardExpiry||'')}" style="flex:1;padding:8px 10px;border:1px solid #dfe6ee;border-radius:10px;background:#f7fafc"><button class="btn btn-sm" data-cardsave="${w.id}" style="width:auto;padding:8px 14px">حفظ الكارنيه</button></div>` : ''}
             ${statusBadges(w)}
           </div>
