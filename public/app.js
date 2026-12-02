@@ -138,6 +138,29 @@ function showFieldErrors(form, errors) {
   return keys.length === 0;
 }
 
+const KNOWN_MAIL = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'live.com', 'msn.com', 'yahoo.co.uk', 'googlemail.com', 'protonmail.com', 'proton.me', 'mail.com', 'email.com', 'gmx.com', 'aol.com', 'zoho.com', 'yandex.com', 'ymail.com', 'me.com', 'hotmail.co.uk', 'live.co.uk', 'outlook.sa', 'yahoo.fr'];
+function mailLev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+// يرجع '' لو الإيميل سليم، أو رسالة الخطأ بالعربي
+function emailProblem(v) {
+  v = String(v || '').trim().toLowerCase();
+  if (!v) return 'اكتب الإيميل';
+  if (v.length > 120 || /\s/.test(v) || (v.match(/@/g) || []).length !== 1) return 'الإيميل غير صحيح، لازم يكون بالشكل name@gmail.com';
+  const [local, domain] = v.split('@');
+  if (!/^[a-z0-9]([a-z0-9._%+-]*[a-z0-9])?$/.test(local) || /\.\./.test(local)) return 'الإيميل غير صحيح، اتأكد من الحروف قبل علامة @';
+  if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/.test(domain)) return 'الإيميل غير صحيح، اتأكد من الجزء بعد @ (مثال: gmail.com)';
+  if (!KNOWN_MAIL.includes(domain)) {
+    const L = domain.split('.')[0];
+    const near = KNOWN_MAIL.find((k) => { const kl = k.split('.')[0]; return (L === kl) || (L.length >= 5 && kl.length >= 5 && mailLev(L, kl) <= 2); });
+    if (near) return 'الإيميل فيه غلطة في الكتابة. قصدك @' + near + ' ؟';
+  }
+  return '';
+}
+
 function checkRegister(body) {
   const e = {};
   if ((body.name || '').trim().length < 3) e.name = 'اكتب الاسم بالكامل';
@@ -146,7 +169,7 @@ function checkRegister(body) {
   if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
   if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test((body.email || '').trim())) e.email = 'الإيميل غير صحيح';
+  { const mp = emailProblem(body.email); if (mp) e.email = mp; }
   if ((body.password || '').length < 8) e.password = 'كلمة السر لازم 8 حروف أو أرقام على الأقل';
   if (!body.acceptTerms) e.terms = 'لازم توافق على الشروط والأحكام والضوابط الأول';
   return e;

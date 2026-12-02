@@ -191,9 +191,29 @@ function validNationalId(v) {
 function validPhone(v) {
   return /^01[0125][0-9]{8}$/.test(v);
 }
-function validEmail(v) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && v.length <= 120;
+const KNOWN_MAIL = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'live.com', 'msn.com', 'yahoo.co.uk', 'googlemail.com', 'protonmail.com', 'proton.me', 'mail.com', 'email.com', 'gmx.com', 'aol.com', 'zoho.com', 'yandex.com', 'ymail.com', 'me.com', 'hotmail.co.uk', 'live.co.uk', 'outlook.sa', 'yahoo.fr'];
+function mailLev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
 }
+// يرجع '' لو الإيميل سليم، أو رسالة الخطأ بالعربي
+function emailProblem(v) {
+  v = String(v || '').trim().toLowerCase();
+  if (!v) return 'اكتب الإيميل';
+  if (v.length > 120 || /\s/.test(v) || (v.match(/@/g) || []).length !== 1) return 'الإيميل غير صحيح، لازم يكون بالشكل name@gmail.com';
+  const [local, domain] = v.split('@');
+  if (!/^[a-z0-9]([a-z0-9._%+-]*[a-z0-9])?$/.test(local) || /\.\./.test(local)) return 'الإيميل غير صحيح، اتأكد من الحروف قبل علامة @';
+  if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/.test(domain)) return 'الإيميل غير صحيح، اتأكد من الجزء بعد @ (مثال: gmail.com)';
+  if (!KNOWN_MAIL.includes(domain)) {
+    const L = domain.split('.')[0];
+    const near = KNOWN_MAIL.find((k) => { const kl = k.split('.')[0]; return (L === kl) || (L.length >= 5 && kl.length >= 5 && mailLev(L, kl) <= 2); });
+    if (near) return 'الإيميل فيه غلطة في الكتابة. قصدك @' + near + ' ؟';
+  }
+  return '';
+}
+function validEmail(v) { return !emailProblem(v); }
 function validPassword(v) {
   return typeof v === 'string' && v.length >= 8 && v.length <= 128;
 }
@@ -388,7 +408,7 @@ async function handleApi(req, res, url) {
     if (!validNationalId(nationalId)) return fail(res, 400, 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)', 'nationalId');
     if (residence.length < 3) return fail(res, 400, 'اكتب محل الإقامة', 'residence');
     if (!validPhone(phone)) return fail(res, 400, 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', 'phone');
-    if (!validEmail(email)) return fail(res, 400, 'الإيميل غير صحيح', 'email');
+    if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
     if (!validPassword(password)) return fail(res, 400, 'كلمة السر لازم 8 حروف أو أرقام على الأقل', 'password');
     if (db.users.some((u) => u.email === email)) return fail(res, 409, 'الإيميل مسجل بالفعل', 'email');
     if (db.users.some((u) => u.role !== 'viewer' && u.nationalId === nationalId)) {
@@ -844,7 +864,7 @@ async function handleApi(req, res, url) {
     const email = clean(body.email, 120).toLowerCase();
     const password = body.password;
     if (name.length < 3) return fail(res, 400, 'اكتب الاسم', 'name');
-    if (!validEmail(email)) return fail(res, 400, 'الإيميل غير صحيح', 'email');
+    if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
     if (!validPassword(password)) return fail(res, 400, 'كلمة السر لازم 8 حروف على الأقل', 'password');
     if (db.users.some((u) => u.email === email)) return fail(res, 409, 'الإيميل مسجل بالفعل', 'email');
     const { salt, hash } = hashPassword(password);
