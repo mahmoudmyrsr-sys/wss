@@ -729,7 +729,7 @@ async function renderTermsLog(body) {
   body.innerHTML = `<div class="section-title"><span>موافقات الشروط والأحكام</span><span class="count">${items.length}</span></div>
     <div class="pad">
       <p class="muted small" style="margin-bottom:10px">كل مدير شركة وافق على الشروط، بتاريخ ووقت الموافقة (توقيت القاهرة) ورقم نسخة الشروط. النسخة الحالية: ${esc(currentVersion)}.</p>
-      <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="terms-back" style="flex:1">‹ سجل البحث</button><a class="btn btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none" href="/api/admin/terms.csv" download>تحميل القائمة (CSV)</a></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"><a class="btn btn-sm" style="text-align:center;text-decoration:none" href="/api/admin/terms.csv" download>⬇ تحميل سجل موافقات الشروط والأحكام (ملف CSV)</a><button class="btn btn-ghost btn-sm" id="terms-back">‹ رجوع لسجل البحث</button></div>
       ${items.map((t) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.companyName)}</b><span class="muted small">${t.version ? 'نسخة ' + esc(t.version) : ''}</span></div><div class="muted small" style="margin-top:2px">${esc(t.manager)}</div><div style="margin-top:6px;${t.acceptedAt ? '' : 'color:#e0a030'}">${t.acceptedAt ? 'وافق: ' + fm(t.acceptedAt) : 'لم يوافق بعد'}</div>${t.hash ? `<div class="muted small" style="margin-top:6px;direction:ltr;text-align:right">SHA-256 ${esc(t.hash.slice(0, 16))}…</div><button class="btn btn-ghost btn-sm" data-terms-text="${esc(t.id)}" style="margin-top:8px;width:100%">عرض النص اللي وافق عليه</button>` : ''}</div>`).join('') || '<div class="empty"><p>مفيش شركات.</p></div>'}
     </div>`;
   body.querySelectorAll('[data-terms-text]').forEach((b) => { b.onclick = async () => {
@@ -773,7 +773,7 @@ async function renderSearchLog(body) {
   };
   body.innerHTML = `<div class="section-title"><span>سجل البحث</span><span class="count" id="log-count">…</span></div>
     <div class="pad">
-      <div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn btn-ghost btn-sm" id="log-terms" style="flex:1">موافقات الشروط</button><a class="btn btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none" href="/api/admin/searchlog.csv" download>تحميل السجل (CSV)</a></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"><a class="btn btn-sm" style="text-align:center;text-decoration:none" href="/api/admin/searchlog.csv" download>⬇ تحميل سجل البحث (ملف CSV)</a><button class="btn btn-ghost btn-sm" id="log-terms">عرض سجل موافقات الشروط والأحكام ›</button></div>
       <p class="muted small" style="margin-bottom:10px">كل بحث أو فتح بيانات/صور من حسابات البحث بيتسجل تلقائياً في السيرفر ومحدش يقدر يمسحه.</p>
       <select id="log-user" class="input" style="width:100%;margin-bottom:8px"><option value="">كل حسابات البحث</option></select>
       <input id="log-q" class="input" placeholder="اسم العامل أو الشركة أو كلمة البحث" value="${esc(f.q)}" style="width:100%;margin-bottom:8px">
