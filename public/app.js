@@ -707,8 +707,17 @@ async function renderTermsLog(body) {
     <div class="pad">
       <p class="muted small" style="margin-bottom:10px">كل مدير شركة وافق على الشروط، بتاريخ ووقت الموافقة (توقيت القاهرة) ورقم نسخة الشروط. النسخة الحالية: ${esc(currentVersion)}.</p>
       <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="terms-back" style="flex:1">‹ سجل البحث</button><a class="btn btn-ghost btn-sm" style="flex:1;text-align:center;text-decoration:none" href="/api/admin/terms.csv" download>تحميل القائمة (CSV)</a></div>
-      ${items.map((t) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.companyName)}</b><span class="muted small">${t.version ? 'نسخة ' + esc(t.version) : ''}</span></div><div class="muted small" style="margin-top:2px">${esc(t.manager)}</div><div style="margin-top:6px;${t.acceptedAt ? '' : 'color:#e0a030'}">${t.acceptedAt ? 'وافق: ' + fm(t.acceptedAt) : 'لم يوافق بعد'}</div></div>`).join('') || '<div class="empty"><p>مفيش شركات.</p></div>'}
+      ${items.map((t) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.companyName)}</b><span class="muted small">${t.version ? 'نسخة ' + esc(t.version) : ''}</span></div><div class="muted small" style="margin-top:2px">${esc(t.manager)}</div><div style="margin-top:6px;${t.acceptedAt ? '' : 'color:#e0a030'}">${t.acceptedAt ? 'وافق: ' + fm(t.acceptedAt) : 'لم يوافق بعد'}</div>${t.hash ? `<div class="muted small" style="margin-top:6px;direction:ltr;text-align:right">SHA-256 ${esc(t.hash.slice(0, 16))}…</div><button class="btn btn-ghost btn-sm" data-terms-text="${esc(t.id)}" style="margin-top:8px;width:100%">عرض النص اللي وافق عليه</button>` : ''}</div>`).join('') || '<div class="empty"><p>مفيش شركات.</p></div>'}
     </div>`;
+  body.querySelectorAll('[data-terms-text]').forEach((b) => { b.onclick = async () => {
+    try {
+      const d = await api('/api/admin/terms/text?id=' + encodeURIComponent(b.dataset.termsText));
+      const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+      wrap.innerHTML = `<div class="sheet" style="max-height:85vh;overflow:auto"><h3>${esc(d.company)} · نسخة ${esc(d.version)}</h3><div class="muted small" style="direction:ltr;text-align:right;word-break:break-all;margin-bottom:8px">SHA-256 ${esc(d.hash)}</div><div style="white-space:pre-wrap;line-height:1.9;font-size:13.5px">${esc(d.text)}</div><button class="btn btn-red" style="margin-top:14px">إغلاق</button></div>`;
+      document.body.appendChild(wrap);
+      wrap.onclick = (e) => { if (e.target === wrap || e.target.tagName === 'BUTTON') wrap.remove(); };
+    } catch (e) { toast(e.message || 'تعذر التحميل'); }
+  }; });
   document.getElementById('terms-back').onclick = () => renderSearchLog(body);
 }
 

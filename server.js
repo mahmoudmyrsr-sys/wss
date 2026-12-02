@@ -307,6 +307,18 @@ function saveDataUrlImage(dataUrl, prefix) {
 /* ------------------------------ التمثيل ------------------------------ */
 
 const TERMS_VERSION = '1';
+const TERMS_TEXTS = {};
+(function () {
+  try {
+    const T = JSON.parse(fs.readFileSync(path.join(__dirname, 'terms-v1.json'), 'utf8'));
+    TERMS_TEXTS['1'] = 'الشروط والأحكام والضوابط (نسخة 1)\n\n' + T.map(([h, items]) => h + '\n' + items.map((t, i) => (items.length > 1 ? (i + 1) + '. ' : '') + t).join('\n')).join('\n\n');
+  } catch (e) { console.error('terms text load failed', e.message); }
+})();
+const termsHash = (t) => require('crypto').createHash('sha256').update(t, 'utf8').digest('hex');
+function stampTerms(u, when) {
+  u.termsVersion = TERMS_VERSION; u.termsAcceptedAt = when || new Date().toISOString();
+  u.termsText = TERMS_TEXTS[TERMS_VERSION] || ''; u.termsHash = u.termsText ? termsHash(u.termsText) : '';
+}
 function publicUser(u) {
   return {
     id: u.id,
@@ -390,9 +402,9 @@ async function handleApi(req, res, url) {
       name, companyName, companyAddress, nationalId, residence, phone, email,
       salt, passwordHash: hash,
       active: true,
-      termsVersion: TERMS_VERSION, termsAcceptedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
     };
+    stampTerms(user);
     db.users.push(user);
     saveDbNow();
     setCookie(res, 'sid', makeSession(user.id), SESSION_TTL_MS / 1000);
@@ -474,7 +486,7 @@ async function handleApi(req, res, url) {
         return { id: w.id, updatedAt: w.updatedAt || w.createdAt, record: rec, owner: { name: c.name || '', phone: c.phone || '', email: c.email || '' }, front: w.idFront ? path.basename(w.idFront) : null, back: w.idBack ? path.basename(w.idBack) : null };
       }) });
     }
-    if (pathname === '/api/sync/terms') return sendJson(res, 200, { items: db.users.filter((u) => u.role === 'manager').map((u) => ({ company: u.companyName, manager: u.name, nationalId: u.nationalId, acceptedAt: u.termsAcceptedAt || '', version: u.termsVersion || '' })) });
+    if (pathname === '/api/sync/terms') return sendJson(res, 200, { items: db.users.filter((u) => u.role === 'manager').map((u) => ({ company: u.companyName, manager: u.name, nationalId: u.nationalId, acceptedAt: u.termsAcceptedAt || '', version: u.termsVersion || '', hash: u.termsHash || '', text: u.termsText || '' })) });
     if (pathname === '/api/sync/searchlog') { for (const k of [...pendingSearch.keys()]) logFlush(k); return sendJson(res, 200, { items: readSearchLog() }); }
     const sp = /^\/api\/sync\/photo\/([A-Za-z0-9._-]+)$/.exec(pathname);
     if (sp) {
@@ -492,7 +504,7 @@ async function handleApi(req, res, url) {
     if (session.role !== 'manager') return fail(res, 403, 'غير مسموح');
     const body = await readBody(req);
     if (body.accept !== true) return fail(res, 400, 'لازم توافق على الشروط الأول');
-    session.termsVersion = TERMS_VERSION; session.termsAcceptedAt = new Date().toISOString();
+    stampTerms(session);
     saveDbNow();
     return sendJson(res, 200, { user: publicUser(session) });
   }
@@ -782,16 +794,22 @@ async function handleApi(req, res, url) {
   };
   const termsRows = () => db.users.filter((u) => u.role === 'manager').map((u) => ({
     id: u.id, companyName: u.companyName || '', manager: u.name || '', nationalId: u.nationalId || '', email: u.email || '',
-    acceptedAt: u.termsAcceptedAt || null, version: u.termsVersion || null, registeredAt: u.createdAt || null
+    acceptedAt: u.termsAcceptedAt || null, version: u.termsVersion || null, hash: u.termsHash || '', registeredAt: u.createdAt || null
   })).sort((a, b) => String(b.acceptedAt || '').localeCompare(String(a.acceptedAt || '')));
   if (pathname === '/api/admin/terms' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
     return sendJson(res, 200, { items: termsRows(), currentVersion: TERMS_VERSION });
   }
+  if (pathname === '/api/admin/terms/text' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const u = db.users.find((x) => x.id === (url.searchParams.get('id') || '') && x.role === 'manager');
+    if (!u || !u.termsText) return fail(res, 404, 'مفيش نص محفوظ');
+    return sendJson(res, 200, { company: u.companyName, version: u.termsVersion, hash: u.termsHash, acceptedAt: u.termsAcceptedAt, text: u.termsText });
+  }
   if (pathname === '/api/admin/terms.csv' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
-    return csvSend('terms-acceptance', ['الشركة', 'المسؤول', 'الرقم القومي', 'الإيميل', 'تاريخ ووقت الموافقة (توقيت القاهرة)', 'وقت الموافقة (UTC)', 'رقم نسخة الشروط', 'تاريخ التسجيل'],
-      termsRows().map((t) => [t.companyName, t.manager, t.nationalId, t.email, t.acceptedAt ? cairo(t.acceptedAt) : 'لم يوافق بعد', t.acceptedAt || '', t.version || '', t.registeredAt ? cairo(t.registeredAt) : '']));
+    return csvSend('terms-acceptance', ['الشركة', 'المسؤول', 'الرقم القومي', 'الإيميل', 'تاريخ ووقت الموافقة (توقيت القاهرة)', 'وقت الموافقة (UTC)', 'رقم نسخة الشروط', 'تاريخ التسجيل', 'بصمة النص (SHA-256)', 'نص الشروط الموافق عليها'],
+      termsRows().map((t) => [t.companyName, t.manager, t.nationalId, t.email, t.acceptedAt ? cairo(t.acceptedAt) : 'لم يوافق بعد', t.acceptedAt || '', t.version || '', t.registeredAt ? cairo(t.registeredAt) : '', t.hash, (db.users.find((x) => x.id === t.id) || {}).termsText || '']));
   }
   if (pathname === '/api/admin/searchlog.csv' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
@@ -941,6 +959,16 @@ function searchWorkers(q, by) {
 /* ------------------------------ الإقلاع ------------------------------ */
 
 loadDb();
+// تثبيت نص الشروط مع كل موافقة سابقة (النسخة 1 هي النص الوحيد اللي اتعرض)
+(function backfillTerms() {
+  let n = 0;
+  for (const u of db.users) {
+    if (u.role === 'manager' && u.termsAcceptedAt && !u.termsText && TERMS_TEXTS[u.termsVersion]) {
+      u.termsText = TERMS_TEXTS[u.termsVersion]; u.termsHash = termsHash(u.termsText); u.termsBackfilled = true; n++;
+    }
+  }
+  if (n) { try { saveDbNow(); } catch (e) {} console.log('terms text backfilled:', n); }
+})();
 
 // إنشاء حساب الإدارة أول مرة (إيميل وكلمة سر من متغيرات البيئة أو الافتراضي)
 function ensureAdmin() {
