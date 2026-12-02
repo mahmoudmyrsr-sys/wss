@@ -531,6 +531,20 @@ async function handleApi(req, res, url) {
   if (session.role === 'manager' && session.termsVersion !== TERMS_VERSION) return sendJson(res, 403, { error: 'لازم توافق على الشروط والأحكام والضوابط الأول', code: 'terms' });
 
   /* ---------- العاملين (مسؤول الشركة) ---------- */
+  if (pathname === '/api/workers/export.csv' && method === 'GET') {
+    if (session.role !== 'manager') return fail(res, 403, 'الملف ده لمسؤولي الشركات');
+    const day = (iso) => { try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }); } catch { return ''; } };
+    const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const txt = (v) => v ? '="' + String(v).replace(/"/g, '') + '"' : '""'; // يخلي إكسل يعرض الرقم القومي والهاتف كنص كامل
+    const cardLabel = (w) => { if (!w.searchCardExpiry) return 'غير مسجل'; const d = Math.round((new Date(w.searchCardExpiry + 'T00:00:00Z') - new Date(cairoToday() + 'T00:00:00Z')) / 86400000); return d < 0 ? 'منتهي' : d <= 60 ? 'ينتهي قريبا' : 'ساري'; };
+    const rows = db.workers.filter((w) => w.companyId === session.id).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const head = ['م', 'الاسم بالكامل', 'الوظيفة', 'الرقم القومي', 'محل الإقامة', 'العنوان', 'الحالة الاجتماعية', 'رقم الهاتف', 'اسم الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث', 'الحالة الوظيفية', 'تاريخ الفصل'];
+    const lines = rows.map((w, i) => [cell(i + 1), cell(w.name), cell(w.job), txt(w.nationalId), cell(w.residence), cell(w.address), cell(w.maritalStatus), txt(w.phone), cell(w.companyName),
+      cell(day(w.createdAt)), cell(w.searchCardExpiry || ''), cell(cardLabel(w)), cell((w.status || 'active') === 'terminated' ? 'مفصول' : 'على رأس العمل'), cell(w.terminatedAt ? day(w.terminatedAt) : '')].join(','));
+    res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="workers-${cairoToday()}.csv"`, 'cache-control': 'no-store' });
+    return res.end('\uFEFF' + [head.map(cell).join(',')].concat(lines).join('\r\n'));
+  }
+
   if (pathname === '/api/workers' && method === 'GET') {
     if (session.role !== 'manager') return fail(res, 403, 'الصفحة دي لمسؤولي الشركات');
     // مسؤول الشركة يشوف قائمة شركته بس — بدون أي بحث

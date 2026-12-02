@@ -321,6 +321,7 @@ async function workersView() {
     ${remHtml}
     <div class="section-title"><span>العاملين</span><span class="count">${list.length}</span></div>
     <div class="pad">
+      ${list.length ? `<a class="btn btn-ghost btn-sm" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="/api/workers/export.csv" download>⬇ تحميل بيانات كل العاملين (ملف CSV)</a>` : ''}
       ${list.length ? list.map(workerRow).join('') : `<div class="empty"><div class="eico">🗂️</div><p>لسه مفيش عاملين. اضغط «إضافة عامل» وابدأ.</p></div>`}
     </div>
     <button class="fab" data-act="add">＋ إضافة عامل</button>
