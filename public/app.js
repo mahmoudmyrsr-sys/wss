@@ -261,9 +261,9 @@ function registerView() {
       <form id="reg-form" novalidate>
         <div class="field" data-f="name"><label>الاسم بالكامل</label><input name="name" autocomplete="name" placeholder="مثال: محمد أحمد علي"><div class="err"></div></div>
         <div class="field" data-f="companyName"><label>اسم الشركة</label><input name="companyName" placeholder="مثال: شركة النور للمقاولات"><div class="err"></div></div>
-        <div class="field" data-f="companyAddress"><label>عنوان الشركة</label><input name="companyAddress" placeholder="مثال: الزقازيق - شارع الجيش - برج النور"><div class="err"></div></div>
+        <div class="field" data-f="companyAddress"><label>عنوان الشركة</label><input name="companyAddress" placeholder="مثال: شرم الشيخ - شارع الجيش - برج النور"><div class="err"></div></div>
         <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" placeholder="29001011234567"><div class="err"></div></div>
-        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" placeholder="مثال: الزقازيق - الشرقية"><div class="err"></div></div>
+        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" placeholder="مثال: شرم الشيخ - جنوب سيناء"><div class="err"></div></div>
         <div class="field" data-f="phone"><label>رقم الهاتف المحمول <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
         <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
         <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
@@ -376,7 +376,7 @@ async function workerFormView(id) {
             </select><div class="err"></div></div>
         </div>
         <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" value="${esc(w.nationalId)}"><div class="err"></div></div>
-        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" value="${esc(w.residence)}" placeholder="مثال: الزقازيق - الشرقية"><div class="err"></div></div>
+        <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" value="${esc(w.residence)}" placeholder="مثال: شرم الشيخ - جنوب سيناء"><div class="err"></div></div>
         <div class="field" data-f="address"><label>عنوان السكن <span class="hint">بالتفصيل</span></label><input name="address" value="${esc(w.address)}" placeholder="الشارع - رقم العمارة - الدور"><div class="err"></div></div>
         <div class="row">
           <div class="field" data-f="phone"><label>رقم الهاتف <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" value="${esc(w.phone)}"><div class="err"></div></div>
