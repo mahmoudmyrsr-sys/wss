@@ -356,8 +356,19 @@ function publicUser(u) {
   };
 }
 
+function ensureHistory(w) {
+  if (!Array.isArray(w.history)) {
+    w.history = [];
+    if (w.terminatedAt) w.history.push({ type: 'terminated', at: w.terminatedAt, by: w.terminatedBy || '' });
+  }
+  return w.history;
+}
+function historyOf(w) {
+  return Array.isArray(w.history) ? w.history : (w.terminatedAt ? [{ type: 'terminated', at: w.terminatedAt, by: w.terminatedBy || '' }] : []);
+}
+
 function workerForManager(w) {
-  return { ...w };
+  return { ...w, history: historyOf(w) };
 }
 
 // حساب البحث يشوف كل بيانات العامل وصور البطاقة، ما عدا رقم الهاتف (مبيتبعتش أبداً لحسابات البحث)
@@ -365,6 +376,7 @@ function workerForViewer(w) {
   const o = { ...w };
   delete o.phone; delete o.idFront; delete o.idBack; delete o.companyId; delete o.searchCardUpdatedBy;
   o.status = w.status || 'active';
+  o.history = historyOf(w);
   o.hasPhotos = !!(w.idFront && w.idBack);
   return o;
 }
@@ -375,6 +387,7 @@ function withPrevious(w) {
   return {
     ...w,
     status: w.status || 'active',
+    history: historyOf(w),
     previous: others.length
       ? { count: others.length, companies: [...new Set(others.map((o) => o.companyName))], terminated: others.filter((o) => (o.status || 'active') === 'terminated').length }
       : null
@@ -551,7 +564,10 @@ async function handleApi(req, res, url) {
     const rows = db.workers
       .filter((w) => w.companyId === session.id && (w.status || 'active') === 'active')
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return sendJson(res, 200, { workers: rows.map(workerForManager), count: rows.length });
+    const dismissed = db.workers
+      .filter((w) => w.companyId === session.id && (w.status || 'active') === 'terminated')
+      .sort((a, b) => String(b.terminatedAt || '').localeCompare(String(a.terminatedAt || '')));
+    return sendJson(res, 200, { workers: rows.map(workerForManager), count: rows.length, dismissed: dismissed.map(workerForManager) });
   }
 
   if (pathname === '/api/workers' && method === 'POST') {
@@ -598,7 +614,7 @@ async function handleApi(req, res, url) {
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف السجل ده');
 
     if (method === 'GET' && session.role === 'viewer') logOpen(session, 'open', { wid: worker.id, worker: worker.name, company: worker.companyName });
-    if (method === 'GET') return sendJson(res, 200, { worker: session.role === 'viewer' ? workerForViewer(withPrevious(worker)) : worker });
+    if (method === 'GET') return sendJson(res, 200, { worker: session.role === 'viewer' ? workerForViewer(withPrevious(worker)) : workerForManager(worker) });
     if (method === 'DELETE') {
       if (session.role !== 'admin') return fail(res, 403, 'الحذف النهائي متاح للإدارة فقط');
       db.workers = db.workers.filter((w) => w.id !== worker.id);
@@ -642,9 +658,34 @@ async function handleApi(req, res, url) {
       if (tb.terminatedAt > new Date(Date.now() + 14 * 3600000).toISOString().slice(0, 10)) return fail(res, 400, 'تاريخ الفصل مينفعش يكون في المستقبل', 'terminatedAt');
       tAt = tb.terminatedAt + 'T10:00:00.000Z';
     }
+    ensureHistory(worker);
     worker.status = 'terminated';
     worker.terminatedAt = tAt;
     worker.terminatedBy = session.name;
+    worker.history.push({ type: 'terminated', at: tAt, by: session.name });
+    saveDbNow();
+    return sendJson(res, 200, { worker });
+  }
+
+  const rehireMatch = /^\/api\/workers\/([0-9a-f-]{36})\/rehire$/.exec(pathname);
+  if (rehireMatch && method === 'POST') {
+    if (session.role !== 'manager') return fail(res, 403, 'إعادة التعيين متاحة لمسؤول الشركة فقط');
+    const worker = db.workers.find((w) => w.id === rehireMatch[1]);
+    if (!worker) return fail(res, 404, 'العامل غير موجود');
+    if (worker.companyId !== session.id) return fail(res, 403, 'مش من حقك تعدل سجل الشركة دي');
+    if ((worker.status || 'active') !== 'terminated') return fail(res, 409, 'العامل على رأس العمل بالفعل');
+    const rb = await readBody(req).catch(() => ({}));
+    let rAt = new Date().toISOString();
+    if (rb && typeof rb.rehiredAt === 'string' && rb.rehiredAt) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rb.rehiredAt) || isNaN(new Date(rb.rehiredAt + 'T00:00:00Z'))) return fail(res, 400, 'تاريخ إعادة التعيين غير صحيح', 'rehiredAt');
+      if (rb.rehiredAt > new Date(Date.now() + 14 * 3600000).toISOString().slice(0, 10)) return fail(res, 400, 'تاريخ إعادة التعيين مينفعش يكون في المستقبل', 'rehiredAt');
+      rAt = rb.rehiredAt + 'T10:00:00.000Z';
+    }
+    ensureHistory(worker);
+    const lastT = worker.history.filter((h) => h.type === 'terminated').slice(-1)[0];
+    if (lastT && rAt < lastT.at) return fail(res, 400, 'تاريخ إعادة التعيين لازم يكون بعد تاريخ الفصل', 'rehiredAt');
+    worker.status = 'active';
+    worker.history.push({ type: 'rehired', at: rAt, by: session.name });
     saveDbNow();
     return sendJson(res, 200, { worker });
   }

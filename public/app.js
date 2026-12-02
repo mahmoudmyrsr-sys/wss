@@ -310,7 +310,7 @@ function registerView() {
 
 async function workersView() {
   app.innerHTML = `${topbar('WSS', 'جاري التحميل…')}<div class="empty">تحميل…</div>`;
-  const [{ workers }, rem] = await Promise.all([api('/api/workers'), api('/api/reminders').catch(() => ({ items: [] }))]);
+  const [{ workers, dismissed = [] }, rem] = await Promise.all([api('/api/workers'), api('/api/reminders').catch(() => ({ items: [] }))]);
   state.workers = workers;
   const list = workers;
   const remHtml = (rem.items || []).length ? `<div class="section-title"><span>🔔 تنبيهات كارنيه البحث</span><span class="count">${rem.items.length}</span></div><div class="pad">${rem.items.map((r) => `<div class="card" data-worker="${r.workerId}" style="padding:12px;margin-bottom:8px;border-right:4px solid ${r.kind === 'expired' ? '#d7263d' : '#b26a00'};cursor:pointer"><b>${esc(r.title)}</b><div class="muted small" style="margin-top:4px;line-height:1.7">${esc(r.body)}</div></div>`).join('')}</div>` : '';
@@ -324,9 +324,11 @@ async function workersView() {
       ${list.length ? `<a class="btn btn-ghost btn-sm" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="/api/workers/export.csv" download>⬇ تحميل بيانات كل العاملين (ملف CSV)</a>` : ''}
       ${list.length ? list.map(workerRow).join('') : `<div class="empty"><div class="eico">🗂️</div><p>لسه مفيش عاملين. اضغط «إضافة عامل» وابدأ.</p></div>`}
     </div>
+    ${dismissed.length ? `<div class="section-title"><span>المفصولين</span><span class="count">${dismissed.length}</span></div><div class="pad">${dismissed.map((w) => workerRow(w).replace('data-worker="', 'data-dismissed="')).join('')}<p class="muted small">اضغط على العامل المفصول لو عايز تعيد تعيينه.</p></div>` : ''}
     <button class="fab" data-act="add">＋ إضافة عامل</button>
   </div>`;
 
+  document.querySelectorAll('[data-dismissed]').forEach((el) => { el.onclick = () => go('#/worker/' + el.dataset.dismissed + '/edit'); });
   document.querySelector('[data-act="add"]').onclick = () => go('#/worker/new');
   document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
   document.querySelectorAll('[data-worker]').forEach((el) => {
@@ -408,7 +410,7 @@ async function workerFormView(id) {
 
       <div class="pad">
         <button class="btn btn-red" type="submit" id="wbtn">${id ? 'حفظ التعديلات' : 'حفظ بيانات العامل'}</button>
-        ${id ? `<button class="btn btn-danger" type="button" id="termbtn" style="margin-top:10px">تم فصله</button>` : ''}
+        ${id ? (w.status === 'terminated' ? `<button class="btn btn-red" type="button" id="rehirebtn" style="margin-top:10px">إعادة تعيين</button>` : `<button class="btn btn-danger" type="button" id="termbtn" style="margin-top:10px">تم فصله</button>`) : ''}
       </div>
       <div style="height:24px"></div>
     </form>
@@ -459,6 +461,26 @@ async function workerFormView(id) {
       toast(err.message, true);
       btn.disabled = false; btn.textContent = id ? 'حفظ التعديلات' : 'حفظ بيانات العامل';
     }
+  };
+
+  const reh = document.getElementById('rehirebtn');
+  if (reh) reh.onclick = () => {
+    const today = new Date(); today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+    const iso = today.toISOString().slice(0, 10);
+    const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet"><h3>إعادة تعيين العامل؟</h3><p>${esc(w.name)} هيرجع «على رأس العمل» بنفس بياناته وصور بطاقته، وتاريخ الفصل القديم هيفضل محفوظ في سجله.</p>
+      <label class="scard-hint" style="display:block;font-weight:700;margin-top:6px">تاريخ إعادة التعيين</label>
+      <input id="rehireDate" type="date" value="${iso}" max="${iso}" style="width:100%;padding:11px 12px;border:1px solid #dfe6ee;border-radius:12px;margin:6px 0 12px;font:inherit">
+      <button class="btn btn-red" data-a="yes">تأكيد إعادة التعيين</button><button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button></div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
+    wrap.querySelector('[data-a="yes"]').onclick = async () => {
+      const d = wrap.querySelector('#rehireDate').value;
+      try {
+        await api('/api/workers/' + id + '/rehire', { method: 'POST', body: { rehiredAt: d } });
+        wrap.remove(); toast('تم إعادة تعيين العامل'); go('#/workers');
+      } catch (err) { toast(err.message, true); }
+    };
   };
 
   const term = document.getElementById('termbtn');
@@ -517,6 +539,11 @@ async function companyView(id) {
   document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(state.user.role === 'admin' ? '#/admin' : '#/search');
 }
 
+function historyBlock(w){
+  const h = (w.history || []).slice().sort((x,y)=> String(x.at).localeCompare(String(y.at)));
+  if (!h.length) return '';
+  return `<div class="section-title"><span>سجل الفصل وإعادة التعيين</span></div><div class="card">${h.map((e)=>`<div class="kv"><span class="k">${e.type==='rehired'?'إعادة تعيين':'فصل'}</span><span class="v">${fmtDate(e.at)}${e.by?' · '+esc(e.by):''}</span></div>`).join('')}</div>`;
+}
 async function workerDetailView(id) {
   const { worker: w } = await api('/api/workers/' + id);
   app.innerHTML = `
@@ -549,6 +576,7 @@ async function workerDetailView(id) {
       ${kv('تاريخ الإضافة', fmtDate(w.createdAt))}
     </div>
     ${searchCardBlock(w)}
+    ${historyBlock(w)}
     <div class="section-title"><span>بطاقة الرقم القومي</span></div>
     <div class="card">
       <div class="id-photos">
