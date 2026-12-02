@@ -356,6 +356,12 @@ function publicUser(u) {
   };
 }
 
+// أحدث نسخ الغلاف (أندرويد / ويندوز). تتغير مع كل إصدار جديد.
+const APP_RELEASES = {
+  android: { code: 8, name: '1.7', tag: 'android-v1.7' },
+  desktop: { name: '1.0.0', tag: 'desktop-v1.0.0' }
+};
+
 function ensureHistory(w) {
   if (!Array.isArray(w.history)) {
     w.history = [];
@@ -402,6 +408,18 @@ async function handleApi(req, res, url) {
   const session = readSession(cookies(req).sid);
 
   /* ---------- المصادقة ---------- */
+  if (pathname === '/api/app-version' && method === 'GET') {
+    return sendJson(res, 200, {
+      android: { versionCode: APP_RELEASES.android.code, versionName: APP_RELEASES.android.name, url: `https://github.com/mahmoudmyrsr-sys/wss/releases/download/${APP_RELEASES.android.tag}/WSS.apk` },
+      desktop: { version: APP_RELEASES.desktop.name }
+    });
+  }
+  const deskM = /^\/desktop\/([A-Za-z0-9._-]+)$/.exec(pathname);
+  if (deskM && (method === 'GET' || method === 'HEAD')) {
+    res.writeHead(302, { location: `https://github.com/mahmoudmyrsr-sys/wss/releases/download/${APP_RELEASES.desktop.tag}/${deskM[1]}`, 'cache-control': 'no-cache' });
+    return res.end();
+  }
+
   if (pathname === '/api/auth/register' && method === 'POST') {
     if (hit('reg|' + clientIp(req), 8, 3600 * 1000)) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
     const body = await readBody(req);
@@ -1280,7 +1298,7 @@ const server = http.createServer(async (req, res) => {
       if (origin && origin !== 'null' && new URL(origin).host !== req.headers.host) return sendJson(res, 403, { error: 'طلب مرفوض' });
       if (origin === 'null') return sendJson(res, 403, { error: 'طلب مرفوض' });
     }
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/desktop/')) {
       await handleApi(req, res, url);
     } else if (req.method === 'GET' || req.method === 'HEAD') {
       await serveStatic(req, res, url.pathname);

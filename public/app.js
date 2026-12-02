@@ -1499,3 +1499,22 @@ async function maybeAskPush() {
   new MutationObserver(enhance).observe(document.body, { childList: true, subtree: true });
   enhance();
 })();
+
+
+/* تنبيه نسخة جديدة للأندرويد القديم (1.6 وأقدم): الغلاف القديم مفيهوش تنبيه داخلي، فبنعرضه من الصفحة */
+(function legacyApkNotice(){
+  try {
+    if (!/WSSApp\/1\.0(\s|$)/.test(navigator.userAgent)) return;
+    if (sessionStorage.getItem('apkNoticeHidden')) return;
+    fetch('/api/app-version').then((r) => r.json()).then((d) => {
+      if (!d || !d.android || !d.android.url) return;
+      const bar = document.createElement('div');
+      bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d4af37;color:#111;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;font:700 14px system-ui,sans-serif;direction:rtl';
+      const t = document.createElement('span'); t.textContent = 'في نسخة جديدة من التطبيق (' + d.android.versionName + ')';
+      const a = document.createElement('a'); a.href = d.android.url; a.textContent = 'تحميل'; a.style.cssText = 'background:#111;color:#f1d98a;padding:8px 16px;border-radius:10px;text-decoration:none';
+      const x = document.createElement('button'); x.textContent = '✕'; x.style.cssText = 'background:none;border:0;font-size:18px;color:#111';
+      x.onclick = () => { sessionStorage.setItem('apkNoticeHidden', '1'); bar.remove(); };
+      bar.append(t, a, x); document.body.appendChild(bar);
+    }).catch(() => {});
+  } catch (e) {}
+})();
