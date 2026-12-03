@@ -1409,7 +1409,11 @@ function renderNotify(body) {
   const aud = { all: 'الكل', managers: 'الشركات', viewers: 'حسابات البحث' };
   const loadHist = async () => {
     const { items } = await api('/api/announcements');
-    document.getElementById('nhist').innerHTML = items.length ? items.map((a) => `<div class="card" style="padding:12px;margin-bottom:8px"><b>${esc(a.title)}</b><div class="muted small" style="margin:4px 0">${esc(a.body)}</div><div class="muted small">${a.companyName ? esc(a.companyName) : (aud[a.audience] || '')} · وصل ${a.sent} من ${a.devices} جهاز · ${a.users} حساب · ${fmtDate(a.createdAt)}</div></div>`).join('') : '<div class="empty">لسه ما بعتش إشعارات</div>';
+    document.getElementById('nhist').innerHTML = items.length ? items.map((a) => `<div class="card" style="padding:12px;margin-bottom:8px"><b>${esc(a.title)}</b><div class="muted small" style="margin:4px 0">${esc(a.body)}</div><div class="muted small">${a.companyName ? esc(a.companyName) : (aud[a.audience] || '')} · وصل ${a.sent} من ${a.devices} جهاز · ${a.users} حساب · ${fmtDate(a.createdAt)}</div><button class="btn btn-ghost btn-sm" data-delann="${esc(a.id)}" style="margin-top:8px;color:#c8102e;border-color:#c8102e">حذف</button></div>`).join('') + (items.length > 1 ? '<button class="btn btn-ghost btn-sm" id="delall" style="color:#c8102e;border-color:#c8102e;margin-top:4px">حذف كل الإشعارات</button>' : '') : '<div class="empty">لسه ما بعتش إشعارات</div>';
+    const host = document.getElementById('nhist');
+    host.querySelectorAll('[data-delann]').forEach((b) => { b.onclick = () => confirmSheet('حذف الإشعار؟', 'هيتشال من قايمة الإشعارات جوه التطبيق عند كل اللي استلموه ومن السجل ده. لو ظهر على شاشة موبايل حد فعلا مش هيتشال من هناك.', async () => { try { await api('/api/admin/announcements/' + b.dataset.delann, { method: 'DELETE' }); toast('اتحذف الإشعار'); loadHist(); } catch (e) { toast(e.message, true); } }, 'نعم، احذف'); });
+    const da = document.getElementById('delall');
+    if (da) da.onclick = () => confirmSheet('حذف كل الإشعارات؟', 'كل الإشعارات اللي بعتها بإيدك هتتشال من قايمة الإشعارات عند الكل ومن السجل ده. تنبيهات انتهاء الكارنيه التلقائية مش هتتأثر.', async () => { try { await api('/api/admin/announcements', { method: 'DELETE' }); toast('اتحذفت كل الإشعارات'); loadHist(); } catch (e) { toast(e.message, true); } }, 'نعم، احذف الكل');
   };
   loadHist();
   document.getElementById('na').onchange = () => { document.getElementById('ncwrap').style.display = document.getElementById('na').value === 'company' ? '' : 'none'; };

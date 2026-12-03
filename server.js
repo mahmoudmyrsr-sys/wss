@@ -809,6 +809,24 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/announcements' && method === 'GET') {
     return sendJson(res, 200, { items: session.role === 'admin' ? db.announcements.slice(-30).reverse() : announcementsFor(session) });
   }
+  const annDel = /^\/api\/admin\/announcements\/([0-9a-f-]{36})$/.exec(pathname);
+  if (annDel && method === 'DELETE') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const a = db.announcements.find((x) => x.id === annDel[1]);
+    if (!a) return fail(res, 404, 'الإشعار غير موجود');
+    db.announcements = db.announcements.filter((x) => x.id !== a.id);
+    logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'deleted', q: 'حذف إشعار: ' + String(a.title || '').slice(0, 60) });
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (pathname === '/api/admin/announcements' && method === 'DELETE') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const n = db.announcements.length;
+    db.announcements = [];
+    logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'deleted', q: 'حذف كل الإشعارات اليدوية (' + n + ')' });
+    saveDbNow();
+    return sendJson(res, 200, { ok: true, deleted: n });
+  }
   if (pathname === '/api/admin/announce' && method === 'POST') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     const body = await readBody(req);
