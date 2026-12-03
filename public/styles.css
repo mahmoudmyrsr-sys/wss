@@ -362,3 +362,6 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 .worker.card-exp{background:#2a1313 !important;border:1.5px solid #c2453d !important;box-shadow:0 4px 16px rgba(194,69,61,.25) !important}
 .worker.card-exp .worker-name{color:#ff9a94 !important}
 .worker.card-exp .wavatar{background:#4a1d1a !important;color:#ff9a94 !important}
+
+.field.invalid .upload{border-color:#d7263d !important; background:#2a1717 !important; color:#ff8a98 !important; border-style:solid}
+.field.invalid .err{color:#ff8a98; font-weight:700}

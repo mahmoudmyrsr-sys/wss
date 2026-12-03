@@ -442,6 +442,7 @@ async function workerFormView(id) {
     if (photos.front) body.idFront = photos.front;
     if (photos.back) body.idBack = photos.back;
     const errs = checkWorker(body);
+    if (!id) { if (!body.idFront) errs.idFront = 'صورة وجه البطاقة مطلوبة'; if (!body.idBack) errs.idBack = 'صورة ضهر البطاقة مطلوبة'; }
     if (!showFieldErrors(form, errs)) {
       toast(Object.values(errs)[0], true);
       return;
