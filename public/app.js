@@ -410,7 +410,7 @@ async function workerFormView(id) {
 
       <div class="pad">
         <button class="btn btn-red" type="submit" id="wbtn">${id ? 'حفظ التعديلات' : 'حفظ بيانات العامل'}</button>
-        ${id ? (w.status === 'terminated' ? `<button class="btn btn-red" type="button" id="rehirebtn" style="margin-top:10px">إعادة تعيين</button>` : `<button class="btn btn-danger" type="button" id="termbtn" style="margin-top:10px">تم فصله</button>`) : ''}
+        ${id && !state.user.isHelper ? (w.status === 'terminated' ? `<button class="btn btn-red" type="button" id="rehirebtn" style="margin-top:10px">إعادة تعيين</button>` : `<button class="btn btn-danger" type="button" id="termbtn" style="margin-top:10px">تم فصله</button>`) : ''}
       </div>
       <div style="height:24px"></div>
     </form>
@@ -788,7 +788,7 @@ async function renderTermsLog(body) {
 
 async function renderSearchLog(body) {
   const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
-  const KIND = { search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
+  const KIND = { helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
   const load = async () => {
     const p = new URLSearchParams();
     if (f.user) p.set('user', f.user);
@@ -800,7 +800,7 @@ async function renderSearchLog(body) {
   const draw = async () => {
     const d = await load();
     const row = (e) => {
-      const what = e.kind === 'deleted' ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
+      const what = (e.kind === 'deleted' || e.kind === 'helper') ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
         : e.kind === 'photo' ? `${esc(e.worker)} · ${e.side === 'back' ? 'ضهر' : 'وش'} البطاقة`
         : e.kind === 'open' ? `${esc(e.worker)} · ${esc(e.company || '')}`
         : esc(e.company || '');
@@ -864,6 +864,7 @@ async function adminView() {
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
       <button class="tab ${state.tab === 'log' ? 'on' : ''}" data-tab="log">السجل</button>
+      <button class="tab ${state.tab === 'helpers' ? 'on' : ''}" data-tab="helpers">المساعدين</button>
       <button class="tab ${state.tab === 'resets' ? 'on' : ''}" data-tab="resets">استرجاع${data.stats.resets ? ' (' + data.stats.resets + ')' : ''}</button>
     </div>
     <div id="admin-body"></div>
@@ -881,6 +882,7 @@ async function adminView() {
   if (state.tab === 'notify') renderNotify(body);
   if (state.tab === 'resets') renderResets(body);
   if (state.tab === 'log') renderSearchLog(body);
+  if (state.tab === 'helpers') renderHelpers(body);
 }
 
 function renderAdminSearch(body) {
@@ -1108,9 +1110,10 @@ function accountSheet() {
     <div class="sheet">
       <h3>${esc(u.name)}</h3>
       <p>${esc(u.email)}${u.companyName ? ' · ' + esc(u.companyName) : ''}</p>
-      <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : 'مسؤول شركة'}</div>
+      <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : u.isHelper ? 'مساعد مسؤول الشركة' : 'مسؤول شركة'}</div>
       ${u.role === 'admin' ? '' : '<div id="push-box" style="margin-top:14px"></div>'}
       <div style="height:16px"></div>
+      ${u.role === 'manager' && !u.isHelper ? '<button class="btn btn-ghost" data-a="helpers" style="margin-bottom:10px">👥 المساعدين</button>' : ''}
       <button class="btn btn-ghost" data-a="pw" style="margin-bottom:10px">تغيير كلمة السر</button>
       <button class="btn btn-ghost" data-a="close">إغلاق</button>
       <button class="btn btn-danger" data-a="logout" style="margin-top:10px">تسجيل الخروج</button>
@@ -1120,12 +1123,90 @@ function accountSheet() {
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
   wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
   wrap.querySelector('[data-a="pw"]').onclick = () => { wrap.remove(); go('#/password'); };
+  const hb = wrap.querySelector('[data-a="helpers"]'); if (hb) hb.onclick = () => { wrap.remove(); helpersSheet(); };
   wrap.querySelector('[data-a="logout"]').onclick = async () => {
     await api('/api/auth/logout', { method: 'POST' });
     state.user = null; pushAsked = false; state.q = '';
     wrap.remove();
     go('#/login');
   };
+}
+
+function fmtDT(iso) {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { return iso; }
+}
+
+function helperTermsView() {
+  const u = state.user;
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px"><div class="topbar-row"><span style="width:50px"></span><div class="brand-title">الشروط والأحكام · الخطوة 1 من 2</div><span style="width:50px"></span></div></div>
+    <div class="card" style="line-height:1.9;font-size:14px"><b>شروط استخدام حساب المساعد</b><ol style="padding-right:18px;margin-top:8px">${(u.helperTerms || []).map((t) => `<li>${esc(t)}</li>`).join('')}</ol></div>
+    <div class="card">
+      <p class="muted small" style="margin-bottom:10px">أهلا ${esc(u.name)}، تم إنشاء حسابك بواسطة مسؤول ${esc(u.companyName || 'الشركة')}. لازم توافق على الشروط قبل ما تكمل.</p>
+      <label class="terms-row"><input type="checkbox" id="ht-chk"><span>قرأت الشروط وأوافق عليها</span></label>
+      <button class="btn btn-red" id="ht-go" disabled style="margin-top:14px">أوافق وأتابع</button>
+      <p class="muted small" style="margin-top:10px;text-align:center">هيتسجل تاريخ ووقت موافقتك ويظهر لمسؤول الشركة وللإدارة.</p>
+      <button class="link" id="ht-out" style="margin-top:12px">تسجيل الخروج</button>
+    </div>
+  </div>`;
+  const chk = document.getElementById('ht-chk'), go_ = document.getElementById('ht-go');
+  chk.onchange = () => { go_.disabled = !chk.checked; };
+  document.getElementById('ht-out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); state.user = null; location.hash = '#/login'; router(); };
+  go_.onclick = async () => {
+    go_.disabled = true;
+    try { const { user } = await api('/api/auth/accept-helper-terms', { method: 'POST', body: { accept: true } }); state.user = user; location.hash = user.mustChange ? '#/password' : '#/workers'; router(); }
+    catch (err) { toast(err.message, true); go_.disabled = false; }
+  };
+}
+
+async function helpersSheet(temp) {
+  const wrap = document.querySelector('.sheet-wrap.hs') || document.createElement('div');
+  wrap.className = 'sheet-wrap hs';
+  if (!wrap.parentNode) document.body.appendChild(wrap);
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  let d; try { d = await api('/api/helpers'); } catch (e) { toast(e.message, true); wrap.remove(); return; }
+  const act = d.helpers.filter((h) => h.active).length;
+  wrap.innerHTML = `<div class="sheet" style="max-height:88vh;overflow:auto">
+    <h3>المساعدين</h3>
+    <p>المساعد يقدر يضيف ويعدّل عمال شركتك ويحمّل الملف، لكن مش يقدر يفصل أو يعيد تعيين أو يغيّر بيانات الشركة. أنت المسؤول عن شغله. (${act} من ${d.max})</p>
+    ${temp ? `<div class="card" style="padding:12px;margin-bottom:12px;border-color:#d4af37"><b>كلمة السر المؤقتة لـ ${esc(temp.name)}</b><div dir="ltr" style="font-size:22px;font-weight:800;letter-spacing:2px;margin:8px 0;text-align:center">${esc(temp.pw)}</div><div class="muted small">اكتبها وسلّمها له دلوقتي، مش هتظهر تاني. هيغيّرها أول دخول.</div></div>` : ''}
+    ${d.helpers.length ? d.helpers.map((h) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(h.name)}</b><span class="muted small">${h.active ? 'شغّال' : 'موقوف'}</span></div><div class="muted small" dir="ltr" style="text-align:right">${esc(h.email)} · ${esc(h.phone)}</div><div class="muted small">وافق على الشروط: ${h.termsAt ? esc(fmtDT(h.termsAt)) : 'لسه ما وافقش'}</div><div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-ghost" data-tg="${h.id}" data-on="${h.active ? 1 : 0}" style="padding:6px 10px;font-size:13px">${h.active ? 'إيقاف' : 'تفعيل'}</button><button class="btn btn-ghost" data-rp="${h.id}" data-n="${esc(h.name)}" style="padding:6px 10px;font-size:13px">كلمة سر مؤقتة جديدة</button></div></div>`).join('') : '<p class="muted small">لسه مفيش مساعدين.</p>'}
+    <form id="hform" style="margin-top:10px">
+      <div class="section-title"><span>إضافة مساعد</span></div>
+      <div class="field" data-f="name"><label>الاسم</label><input name="name" autocomplete="off"><div class="err"></div></div>
+      <div class="field" data-f="email"><label>الإيميل (للدخول)</label><input name="email" type="email" dir="ltr" autocomplete="off"><div class="err"></div></div>
+      <div class="field" data-f="phone"><label>رقم الموبايل (11 رقم)</label><input name="phone" inputmode="numeric" dir="ltr" autocomplete="off"><div class="err"></div></div>
+      <button class="btn" type="submit" ${act >= d.max ? 'disabled' : ''}>إضافة المساعد</button>
+    </form>
+    <button class="btn btn-ghost" data-a="close" style="margin-top:10px">إغلاق</button></div>`;
+  wrap.querySelector('[data-a="close"]').onclick = () => wrap.remove();
+  wrap.querySelectorAll('[data-tg]').forEach((b) => b.onclick = async () => {
+    try { await api('/api/helpers/' + b.dataset.tg, { method: 'PATCH', body: { active: b.dataset.on !== '1' } }); helpersSheet(); } catch (e) { toast(e.message, true); }
+  });
+  wrap.querySelectorAll('[data-rp]').forEach((b) => b.onclick = async () => {
+    try { const r = await api('/api/helpers/' + b.dataset.rp, { method: 'PATCH', body: { resetPassword: true } }); helpersSheet({ name: b.dataset.n, pw: r.tempPassword }); } catch (e) { toast(e.message, true); }
+  });
+  const f = wrap.querySelector('#hform');
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    try { const r = await api('/api/helpers', { method: 'POST', body: { name: f.name.value, email: f.email.value, phone: f.phone.value } }); helpersSheet({ name: r.helper.name, pw: r.tempPassword }); }
+    catch (e) { if (e.field) showFieldErrors(f, { [e.field]: e.message }); else toast(e.message, true); }
+  };
+}
+
+async function renderHelpers(body) {
+  body.innerHTML = '<div class="empty">تحميل…</div>';
+  let d; try { d = await api('/api/admin/helpers'); } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; return; }
+  const draw = (q) => {
+    const rows = d.helpers.filter((h) => !q || (h.name + ' ' + h.company + ' ' + h.phone).includes(q));
+    document.getElementById('hl').innerHTML = rows.length ? rows.map((h) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(h.name)}</b><div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="switch ${h.active ? 'on' : ''}" data-hid="${h.id}" data-on="${h.active ? 1 : 0}" aria-label="تشغيل/إيقاف"></button><span class="scard-hint" style="margin:0">${h.active ? 'شغّال' : 'موقوف'}</span></div></div><div class="worker-meta">الشركة: ${esc(h.company)}</div><div class="worker-meta" dir="ltr" style="text-align:right">${esc(h.phone)}</div><div class="worker-meta">وافق على الشروط: <b>${h.termsAt ? esc(fmtDT(h.termsAt)) : 'لسه ما وافقش'}</b></div></div>`).join('') : '<div class="empty"><div class="eico">👥</div><p>مفيش مساعدين.</p></div>';
+    document.querySelectorAll('[data-hid]').forEach((b) => b.onclick = async () => { try { await api('/api/admin/helpers/' + b.dataset.hid, { method: 'PATCH', body: { active: b.dataset.on !== '1' } }); renderHelpers(body); } catch (e) { toast(e.message, true); } });
+  };
+  body.innerHTML = `<div class="section-title"><span>كل المساعدين</span><span class="count">${d.helpers.length}</span></div><div class="pad"><input class="input" id="hq" placeholder="بحث باسم المساعد أو الشركة أو الموبايل" style="width:100%;margin-bottom:10px"><div id="hl"></div></div>`;
+  draw('');
+  document.getElementById('hq').oninput = (e) => draw(e.target.value.trim());
 }
 
 function confirmSheet(title, text, onYes, yesLabel) {
@@ -1269,6 +1350,7 @@ async function router() {
     if (hash === '#/forgot') return forgotView();
     return loginView();
   }
+  if (state.user.isHelper && state.user.needsTerms) return helperTermsView();
   if (state.user.mustChange || hash === '#/password') return passwordView();
   if (state.user.needsTerms) return termsGateView();
   showAnnouncement();

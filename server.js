@@ -127,6 +127,7 @@ function readSession(token) {
     if (!data.exp || data.exp < Date.now()) return null;
     const usr = db.users.find((u) => u.id === data.uid && u.active !== false) || null;
     if (usr && usr.sessionsValidFrom && (data.iat || 0) < usr.sessionsValidFrom) return null;
+    if (usr && usr.role === 'helper') { const m = db.users.find((u) => u.id === usr.companyId && u.role === 'manager' && u.active !== false); if (!m) return null; }
     return usr;
   } catch {
     return null;
@@ -339,10 +340,26 @@ function stampTerms(u, when) {
   u.termsVersion = TERMS_VERSION; u.termsAcceptedAt = when || new Date().toISOString();
   u.termsText = TERMS_TEXTS[TERMS_VERSION] || ''; u.termsHash = u.termsText ? termsHash(u.termsText) : '';
 }
+const HELPER_TERMS_VERSION = 'h1';
+const HELPER_TERMS = [
+  'بيانات العمال وصور البطاقات تُستخدم لغرض التسجيل في السجل فقط.',
+  'ممنوع مشاركة أي بيانات أو صور مع أي شخص أو جهة خارج الشركة، أو تصويرها أو إرسالها بأي وسيلة.',
+  'ممنوع مشاركة كلمة سر حسابي مع أي شخص.',
+  'أنا مسؤول عن كل ما يتم من حسابي، ومسؤول الشركة مسؤول عن مساعديه.',
+  'الإدارة أو مسؤول الشركة يقدر يوقف حسابي في أي وقت، ودخولي وإضافاتي بتتسجل.',
+  'مخالفة الشروط تعرضني للمساءلة القانونية حسب قانون حماية البيانات الشخصية.'
+];
+const HELPER_TERMS_TEXT = 'شروط استخدام حساب المساعد\n' + HELPER_TERMS.map((t, i) => (i + 1) + '. ' + t).join('\n');
 function publicUser(u) {
+  const hm = u.role === 'helper' ? db.users.find((x) => x.id === u.companyId) : null;   // المساعد بيظهر للتطبيق كمسؤول شركة بصلاحيات أقل
+  const helperUser = u.role === 'helper';
+  if (hm) u = Object.assign({}, u, { companyName: hm.companyName, companyAddress: hm.companyAddress });
   return {
     id: u.id,
-    role: u.role,
+    role: hm ? 'manager' : u.role,
+    isHelper: helperUser,
+    helperTerms: helperUser ? HELPER_TERMS : undefined,
+    helperTermsAt: helperUser ? (u.helperTermsAcceptedAt || '') : undefined,
     name: u.name,
     email: u.email,
     companyName: u.companyName || '',
@@ -351,7 +368,7 @@ function publicUser(u) {
     active: u.active !== false,
     canEditCard: u.role === 'admin' || u.canEditCard === true,
     mustChange: u.mustChange === true,
-    needsTerms: u.role === 'manager' && u.termsVersion !== TERMS_VERSION,
+    needsTerms: helperUser ? u.helperTermsVersion !== HELPER_TERMS_VERSION : (u.role === 'manager' && u.termsVersion !== TERMS_VERSION),
     createdAt: u.createdAt
   };
 }
@@ -406,6 +423,10 @@ async function handleApi(req, res, url) {
   const { pathname } = url;
   const method = req.method;
   const session = readSession(cookies(req).sid);
+  const isHelper = !!session && session.role === 'helper';
+  const isCo = !!session && (session.role === 'manager' || isHelper);   // مسؤول شركة أو مساعد
+  const cid = !session ? null : isHelper ? session.companyId : session.id;
+  const coUser = !session ? null : isHelper ? (db.users.find((u) => u.id === session.companyId) || session) : session;
 
   /* ---------- المصادقة ---------- */
   if (pathname === '/api/app-version' && method === 'GET') {
@@ -549,6 +570,15 @@ async function handleApi(req, res, url) {
   }
 
   if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
+  if (isHelper && pathname === '/api/auth/accept-helper-terms' && method === 'POST') {
+    const body = await readBody(req);
+    if (body.accept !== true) return fail(res, 400, 'لازم توافق على الشروط الأول');
+    session.helperTermsVersion = HELPER_TERMS_VERSION; session.helperTermsAcceptedAt = new Date().toISOString();
+    session.helperTermsText = HELPER_TERMS_TEXT; session.helperTermsHash = termsHash(HELPER_TERMS_TEXT);
+    saveDbNow();
+    return sendJson(res, 200, { user: publicUser(session) });
+  }
+  if (isHelper && session.helperTermsVersion !== HELPER_TERMS_VERSION && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم توافق على شروط المساعد الأول', code: 'terms' });
   if (session.mustChange === true && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم تغيّر كلمة السر المؤقتة الأول', code: 'mustChange' });
 
   if (pathname === '/api/auth/accept-terms' && method === 'POST') {
@@ -561,14 +591,84 @@ async function handleApi(req, res, url) {
   }
   if (session.role === 'manager' && session.termsVersion !== TERMS_VERSION) return sendJson(res, 403, { error: 'لازم توافق على الشروط والأحكام والضوابط الأول', code: 'terms' });
 
+  /* ---------- مساعدو الشركة ---------- */
+  const MAX_HELPERS = 3;
+  const helperOut = (h) => ({ id: h.id, name: h.name, email: h.email, phone: h.phone || '', active: h.active !== false, createdAt: h.createdAt, termsAt: h.helperTermsAcceptedAt || '' });
+  const helperLog = (who, q, company) => logWrite({ t: new Date().toISOString(), uid: who.id, user: who.name || '', kind: 'helper', q, company: company || '' });
+  const activeHelpers = (companyId) => db.users.filter((u) => u.role === 'helper' && u.companyId === companyId && u.active !== false).length;
+  if (pathname === '/api/helpers' && method === 'GET') {
+    if (session.role !== 'manager') return fail(res, 403, 'الصفحة دي لمسؤول الشركة فقط');
+    return sendJson(res, 200, { helpers: db.users.filter((u) => u.role === 'helper' && u.companyId === session.id).map(helperOut), max: MAX_HELPERS });
+  }
+  if (pathname === '/api/helpers' && method === 'POST') {
+    if (session.role !== 'manager') return fail(res, 403, 'إضافة مساعد متاحة لمسؤول الشركة فقط');
+    const body = await readBody(req);
+    const name = clean(body.name, 80);
+    const email = clean(body.email, 120).toLowerCase();
+    const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
+    if (name.length < 3) return fail(res, 400, 'اكتب اسم المساعد', 'name');
+    if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
+    if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
+    if (activeHelpers(session.id) >= MAX_HELPERS) return fail(res, 400, 'الحد الأقصى ' + MAX_HELPERS + ' مساعدين نشطين. أوقف مساعد الأول');
+    if (db.users.some((u) => u.email === email)) return fail(res, 409, 'الإيميل مسجل بالفعل', 'email');
+    const temp = makeTemp();
+    const { salt, hash } = hashPassword(temp);
+    const h = { id: uid(), role: 'helper', companyId: session.id, name, email, phone, salt, passwordHash: hash, mustChange: true, active: true, createdBy: session.name, createdAt: new Date().toISOString() };
+    db.users.push(h);
+    saveDbNow();
+    helperLog(session, 'إضافة مساعد: ' + name, session.companyName);
+    return sendJson(res, 201, { helper: helperOut(h), tempPassword: temp });
+  }
+  const helperMatch = /^\/api\/helpers\/([0-9a-f-]{36})$/.exec(pathname);
+  if (helperMatch && method === 'PATCH') {
+    if (session.role !== 'manager') return fail(res, 403, 'متاح لمسؤول الشركة فقط');
+    const h = db.users.find((u) => u.id === helperMatch[1] && u.role === 'helper' && u.companyId === session.id);
+    if (!h) return fail(res, 404, 'المساعد غير موجود');
+    const body = await readBody(req);
+    let temp = null;
+    if (typeof body.active === 'boolean' && body.active !== (h.active !== false)) {
+      if (body.active && activeHelpers(session.id) >= MAX_HELPERS) return fail(res, 400, 'الحد الأقصى ' + MAX_HELPERS + ' مساعدين نشطين');
+      h.active = body.active;
+      if (!body.active) h.sessionsValidFrom = Date.now();
+      helperLog(session, (body.active ? 'تفعيل المساعد: ' : 'إيقاف المساعد: ') + h.name, session.companyName);
+    }
+    if (body.resetPassword === true) {
+      temp = makeTemp(); const p = hashPassword(temp);
+      h.salt = p.salt; h.passwordHash = p.hash; h.mustChange = true; h.sessionsValidFrom = Date.now();
+      helperLog(session, 'كلمة سر مؤقتة جديدة للمساعد: ' + h.name, session.companyName);
+    }
+    saveDbNow();
+    return sendJson(res, 200, { helper: helperOut(h), tempPassword: temp });
+  }
+  if (pathname === '/api/admin/helpers' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const rows = db.users.filter((u) => u.role === 'helper').map((h) => { const c = db.users.find((u) => u.id === h.companyId); return Object.assign(helperOut(h), { company: c ? c.companyName : '', managerName: c ? c.name : '' }); });
+    rows.sort((a, b) => a.company.localeCompare(b.company, 'ar') || a.name.localeCompare(b.name, 'ar'));
+    return sendJson(res, 200, { helpers: rows });
+  }
+  const adminHelper = /^\/api\/admin\/helpers\/([0-9a-f-]{36})$/.exec(pathname);
+  if (adminHelper && method === 'PATCH') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const h = db.users.find((u) => u.id === adminHelper[1] && u.role === 'helper');
+    if (!h) return fail(res, 404, 'المساعد غير موجود');
+    const body = await readBody(req);
+    if (typeof body.active !== 'boolean') return fail(res, 400, 'طلب غير صحيح');
+    h.active = body.active;
+    if (!body.active) h.sessionsValidFrom = Date.now();
+    const c = db.users.find((u) => u.id === h.companyId);
+    saveDbNow();
+    helperLog(session, (body.active ? 'تفعيل المساعد بواسطة الإدارة: ' : 'إيقاف المساعد بواسطة الإدارة: ') + h.name, c ? c.companyName : '');
+    return sendJson(res, 200, { helper: helperOut(h) });
+  }
+
   /* ---------- العاملين (مسؤول الشركة) ---------- */
   if (pathname === '/api/workers/export.csv' && method === 'GET') {
-    if (session.role !== 'manager') return fail(res, 403, 'الملف ده لمسؤولي الشركات');
+    if (!isCo) return fail(res, 403, 'الملف ده لمسؤولي الشركات');
     const day = (iso) => { try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }); } catch { return ''; } };
     const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const txt = (v) => v ? '="' + String(v).replace(/"/g, '') + '"' : '""'; // يخلي إكسل يعرض الرقم القومي والهاتف كنص كامل
     const cardLabel = (w) => { if (!w.searchCardExpiry) return 'غير مسجل'; const d = Math.round((new Date(w.searchCardExpiry + 'T00:00:00Z') - new Date(cairoToday() + 'T00:00:00Z')) / 86400000); return d < 0 ? 'منتهي' : d <= 60 ? 'ينتهي قريبا' : 'ساري'; };
-    const rows = db.workers.filter((w) => w.companyId === session.id).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const rows = db.workers.filter((w) => w.companyId === cid).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const head = ['م', 'الاسم بالكامل', 'الوظيفة', 'الرقم القومي', 'محل الإقامة', 'العنوان', 'الحالة الاجتماعية', 'رقم الهاتف', 'اسم الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث', 'الحالة الوظيفية', 'تاريخ الفصل'];
     const lines = rows.map((w, i) => [cell(i + 1), cell(w.name), cell(w.job), txt(w.nationalId), cell(w.residence), cell(w.address), cell(w.maritalStatus), txt(w.phone), cell(w.companyName),
       cell(day(w.createdAt)), cell(w.searchCardExpiry || ''), cell(cardLabel(w)), cell((w.status || 'active') === 'terminated' ? 'مفصول' : 'على رأس العمل'), cell(w.terminatedAt ? day(w.terminatedAt) : '')].join(','));
@@ -577,23 +677,23 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/workers' && method === 'GET') {
-    if (session.role !== 'manager') return fail(res, 403, 'الصفحة دي لمسؤولي الشركات');
+    if (!isCo) return fail(res, 403, 'الصفحة دي لمسؤولي الشركات');
     // مسؤول الشركة يشوف قائمة شركته بس — بدون أي بحث
     const rows = db.workers
-      .filter((w) => w.companyId === session.id && (w.status || 'active') === 'active')
+      .filter((w) => w.companyId === cid && (w.status || 'active') === 'active')
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const dismissed = db.workers
-      .filter((w) => w.companyId === session.id && (w.status || 'active') === 'terminated')
+      .filter((w) => w.companyId === cid && (w.status || 'active') === 'terminated')
       .sort((a, b) => String(b.terminatedAt || '').localeCompare(String(a.terminatedAt || '')));
     return sendJson(res, 200, { workers: rows.map(workerForManager), count: rows.length, dismissed: dismissed.map(workerForManager) });
   }
 
   if (pathname === '/api/workers' && method === 'POST') {
-    if (session.role !== 'manager') return fail(res, 403, 'الإضافة متاحة لمسؤول الشركة فقط');
+    if (!isCo) return fail(res, 403, 'الإضافة متاحة لمسؤول الشركة فقط');
     const body = await readBody(req);
     const data = validateWorker(body);
     if (data.error) return fail(res, 400, data.error, data.field);
-    if (db.workers.some((w) => w.companyId === session.id && w.nationalId === data.worker.nationalId)) {
+    if (db.workers.some((w) => w.companyId === cid && w.nationalId === data.worker.nationalId)) {
       return fail(res, 409, 'الرقم القومي ده مضاف بالفعل في شركتك', 'nationalId');
     }
     let front = null, back = null;
@@ -607,10 +707,10 @@ async function handleApi(req, res, url) {
 
     const worker = {
       id: uid(),
-      companyId: session.id,
+      companyId: cid,
       ...data.worker,
-      companyName: data.worker.companyName || session.companyName,
-      companyAddress: session.companyAddress || '',
+      companyName: data.worker.companyName || coUser.companyName,
+      companyAddress: coUser.companyAddress || '',
       idFront: front,
       idBack: back,
       createdBy: session.name,
@@ -628,7 +728,7 @@ async function handleApi(req, res, url) {
   if (workerMatch) {
     const worker = db.workers.find((w) => w.id === workerMatch[1]);
     if (!worker) return fail(res, 404, 'العامل غير موجود');
-    const allowed = session.role === 'admin' || (session.role === 'manager' && worker.companyId === session.id) || (session.role === 'viewer' && method === 'GET');
+    const allowed = session.role === 'admin' || (isCo && worker.companyId === cid) || (session.role === 'viewer' && method === 'GET');
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف السجل ده');
 
     if (method === 'GET' && session.role === 'viewer') logOpen(session, 'open', { wid: worker.id, worker: worker.name, company: worker.companyName });
@@ -643,11 +743,11 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true });
     }
     if (method === 'PUT') {
-      if (session.role !== 'manager') return fail(res, 403, 'التعديل متاح لمسؤول الشركة فقط');
+      if (!isCo) return fail(res, 403, 'التعديل متاح لمسؤول الشركة فقط');
       const body = await readBody(req);
       const data = validateWorker(body, worker);
       if (data.error) return fail(res, 400, data.error, data.field);
-      if (db.workers.some((w) => w.id !== worker.id && w.companyId === session.id && w.nationalId === data.worker.nationalId)) {
+      if (db.workers.some((w) => w.id !== worker.id && w.companyId === cid && w.nationalId === data.worker.nationalId)) {
         return fail(res, 409, 'الرقم القومي ده مضاف بالفعل في شركتك', 'nationalId');
       }
       try {
@@ -712,7 +812,7 @@ async function handleApi(req, res, url) {
   if (photoMatch && method === 'GET') {
     const worker = db.workers.find((w) => w.id === photoMatch[1]);
     if (!worker) return fail(res, 404, 'غير موجود');
-    const allowed = session.role === 'admin' || session.role === 'viewer' || (session.role === 'manager' && worker.companyId === session.id);
+    const allowed = session.role === 'admin' || session.role === 'viewer' || (isCo && worker.companyId === cid);
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const file = photoMatch[2] === 'front' ? worker.idFront : worker.idBack;
     if (!file) return fail(res, 404, 'الصورة غير موجودة');
