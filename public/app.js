@@ -181,6 +181,10 @@ function emailProblem(v) {
   return '';
 }
 
+const SINAI_CITIES = ['أول شرم', 'ثان شرم', 'طور سيناء', 'أبو رديس', 'أبو زنيمة', 'رأس سدر', 'دهب', 'نويبع', 'طابا', 'سانت كاترين'];
+const cityOptions = (cur) => ['<option value="">اختر المدينة</option>']
+  .concat(SINAI_CITIES.map((c) => `<option value="${esc(c)}"${cur === c ? ' selected' : ''}>${esc(c)}</option>`)).join('');
+
 function checkRegister(body) {
   const e = {};
   if ((body.name || '').trim().length < 3) e.name = 'اكتب الاسم بالكامل';
@@ -188,6 +192,7 @@ function checkRegister(body) {
   if ((body.companyAddress || '').trim().length < 3) e.companyAddress = 'اكتب عنوان الشركة';
   if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
   if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
+  if (!SINAI_CITIES.includes((body.city || '').trim())) e.city = 'اختر المدينة بجنوب سيناء';
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
   { const mp = emailProblem(body.email); if (mp) e.email = mp; }
   if ((body.password || '').length < 8) e.password = 'كلمة السر لازم 8 حروف أو أرقام على الأقل';
@@ -195,13 +200,14 @@ function checkRegister(body) {
   return e;
 }
 
-function checkWorker(body) {
+function checkWorker(body, opts) {
   const e = {};
   if ((body.name || '').trim().length < 3) e.name = 'اكتب اسم العامل';
   if ((body.job || '').trim().length < 2) e.job = 'اكتب الوظيفة';
   if (!body.maritalStatus) e.maritalStatus = 'اختر الحالة الاجتماعية';
   if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
   if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
+  if (opts && opts.requireCity && !SINAI_CITIES.includes((body.city || '').trim())) e.city = 'اختر المدينة بجنوب سيناء';
   if ((body.address || '').trim().length < 3) e.address = 'اكتب عنوان السكن بالتفصيل';
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
   if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
@@ -284,6 +290,7 @@ function registerView() {
         <div class="field" data-f="companyAddress"><label>عنوان الشركة</label><input name="companyAddress" placeholder="مثال: شرم الشيخ - شارع الجيش - برج النور"><div class="err"></div></div>
         <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" placeholder="29001011234567"><div class="err"></div></div>
         <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" placeholder="مثال: شرم الشيخ - جنوب سيناء"><div class="err"></div></div>
+        <div class="field" data-f="city"><label>المدينة بجنوب سيناء</label><select name="city">${cityOptions('')}</select><div class="err"></div></div>
         <div class="field" data-f="phone"><label>رقم الهاتف المحمول <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
         <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
         <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
@@ -363,7 +370,7 @@ function workerRow(w) {
     <div class="worker-main">
       <div class="worker-name">${esc(w.name)}</div>
       <div class="worker-meta">${esc(w.job)} · ${esc(w.nationalId)}</div>
-      <div class="worker-meta">${esc(w.residence || '')}</div>
+      <div class="worker-meta">${esc(w.residence || '')}${w.city ? ' · ' + esc(w.city) : ''}</div>
       <div class="worker-meta">${esc(w.address || '')}</div>
       ${searchCardChip(w)}${statusChip(w)}
     </div>
@@ -372,7 +379,7 @@ function workerRow(w) {
 }
 
 async function workerFormView(id) {
-  let w = { name: '', job: '', residence: '', nationalId: '', address: '', maritalStatus: '', phone: '', companyName: state.user.companyName || '' };
+  let w = { name: '', job: '', residence: '', city: '', nationalId: '', address: '', maritalStatus: '', phone: '', companyName: state.user.companyName || '' };
   if (id) {
     const res = await api('/api/workers/' + id);
     w = res.worker;
@@ -400,6 +407,7 @@ async function workerFormView(id) {
         </div>
         <div class="field" data-f="nationalId"><label>الرقم القومي <span class="hint">14 رقم</span></label><input name="nationalId" inputmode="numeric" maxlength="14" dir="ltr" value="${esc(w.nationalId)}"><div class="err"></div></div>
         <div class="field" data-f="residence"><label>محل الإقامة</label><input name="residence" value="${esc(w.residence)}" placeholder="مثال: شرم الشيخ - جنوب سيناء"><div class="err"></div></div>
+        <div class="field" data-f="city"><label>المدينة بجنوب سيناء${id ? '' : ' <span class="hint">مطلوب</span>'}</label><select name="city">${cityOptions(w.city || '')}</select><div class="err"></div></div>
         <div class="field" data-f="address"><label>عنوان السكن <span class="hint">بالتفصيل</span></label><input name="address" value="${esc(w.address)}" placeholder="الشارع - رقم العمارة - الدور"><div class="err"></div></div>
         <div class="row">
           <div class="field" data-f="phone"><label>رقم الهاتف <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" value="${esc(w.phone)}"><div class="err"></div></div>
@@ -461,7 +469,7 @@ async function workerFormView(id) {
     const body = Object.fromEntries(new FormData(form).entries());
     if (photos.front) body.idFront = photos.front;
     if (photos.back) body.idBack = photos.back;
-    const errs = checkWorker(body);
+    const errs = checkWorker(body, { requireCity: !id });
     if (!id) { if (!body.idFront) errs.idFront = 'صورة وجه البطاقة مطلوبة'; if (!body.idBack) errs.idBack = 'صورة ضهر البطاقة مطلوبة'; }
     if (!showFieldErrors(form, errs)) {
       toast(Object.values(errs)[0], true);
@@ -549,6 +557,7 @@ async function companyView(id) {
       ${kv('اسم المسؤول', c.managerName)}
       ${kv('الرقم القومي', c.nationalId || '—')}
       ${kv('محل الإقامة', c.residence || '—')}
+      ${kv('المدينة بجنوب سيناء', c.city || '—')}
       ${isViewer ? '' : kv('رقم الهاتف', c.phone || '—')}
       ${kv('البريد الإلكتروني', c.email || '—')}
       ${kv('عنوان الشركة', c.companyAddress || '—')}
@@ -589,6 +598,7 @@ async function workerDetailView(id) {
       <div class="divider"></div>
       ${kv('الرقم القومي', w.nationalId)}
       ${kv('محل الإقامة', w.residence)}
+      ${kv('المدينة بجنوب سيناء', w.city || '—')}
       ${kv('عنوان السكن', w.address)}
       ${kv('الحالة الاجتماعية', w.maritalStatus)}
       ${state.user.role === 'viewer' ? '' : kv('رقم الهاتف', w.phone)}
@@ -968,7 +978,7 @@ function adminResultRow(w) {
       <div class="worker-meta">${esc(w.companyName)} · ${esc(w.job)}</div>
       <div class="worker-meta">${esc(w.companyAddress || '')}</div>
       <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId)}</div>
-      <div class="worker-meta">الإقامة: ${esc(w.residence || '—')}</div>
+      <div class="worker-meta">الإقامة: ${esc(w.residence || '—')}${w.city ? ' · ' + esc(w.city) : ''}</div>
       <div class="worker-meta">السكن: ${esc(w.address || '—')}</div>
       ${searchCardChip(w)}${statusChip(w)}
       ${statusBadges(w)}
@@ -983,7 +993,7 @@ function renderCompanies(body, data) {
   body.innerHTML = `
     <div class="section-title"><span>الشركات المسجلة</span><span class="count" id="co-count">${data.companies.length}</span></div>
     <div class="pad">
-      <input id="co-q" class="input" style="width:100%;margin:0 0 10px" placeholder="دوّر باسم الشركة أو المسؤول أو رقم الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
+      <input id="co-q" class="input" style="width:100%;margin:0 0 10px" placeholder="دوّر باسم الشركة أو المسؤول أو المدينة أو رقم الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
       <div id="co-list"></div>
     </div>`;
   const list = body.querySelector('#co-list'), q = body.querySelector('#co-q'), cnt = body.querySelector('#co-count');
@@ -991,7 +1001,7 @@ function renderCompanies(body, data) {
     const term0 = normConfirm(state.coQ);
     const hit = (c) => {
       if (!term0) return true;
-      if (normConfirm(c.companyName).includes(term0) || normConfirm(c.name).includes(term0) || normConfirm(c.email || '').includes(term0)) return true;
+      if (normConfirm(c.companyName).includes(term0) || normConfirm(c.name).includes(term0) || normConfirm(c.email || '').includes(term0) || normConfirm(c.city || '').includes(term0)) return true;
       const d = digits(state.coQ);
       return d.length >= 3 && (digits(c.phone).includes(d) || digits(c.email).includes(d));
     };
@@ -1003,7 +1013,7 @@ function renderCompanies(body, data) {
           <div class="worker-main">
             <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}</div>
             <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
-            <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}</div>
+            <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}${c.city ? ' · ' + esc(c.city) : ''}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
             <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
             <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
@@ -1041,6 +1051,7 @@ async function companyWorkersView(id) {
           <div class="worker-main">
             <div class="worker-name">${esc(w.name)}</div>
             <div class="worker-meta">${esc(w.job || '—')}</div>
+            <div class="worker-meta">المدينة: ${esc(w.city || '—')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId || '')}</div>
           </div>
           <div class="badge-role"${(w.status || 'active') === 'terminated' ? ' style="color:#e05a4f;border-color:rgba(224,90,79,.5)"' : ''}>${(w.status || 'active') === 'terminated' ? 'منتهي' : 'على رأس العمل'}</div>

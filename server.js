@@ -374,6 +374,7 @@ function publicUser(u) {
     email: u.email,
     companyName: u.companyName || '',
     companyAddress: u.companyAddress || '',
+    city: u.city || '',
     phone: u.phone || '',
     active: u.active !== false,
     canEditCard: u.role === 'admin' || u.canEditCard === true,
@@ -479,6 +480,7 @@ async function handleApi(req, res, url) {
     const companyAddress = clean(body.companyAddress, 160);
     const nationalId = clean(body.nationalId, 20);
     const residence = clean(body.residence, 120);
+    const city = clean(body.city, 60);
     const phone = clean(body.phone, 20);
     const email = clean(body.email, 120).toLowerCase();
     const password = body.password;
@@ -489,6 +491,7 @@ async function handleApi(req, res, url) {
     if (companyAddress.length < 3) return fail(res, 400, 'اكتب عنوان الشركة', 'companyAddress');
     if (!validNationalId(nationalId)) return fail(res, 400, 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)', 'nationalId');
     if (residence.length < 3) return fail(res, 400, 'اكتب محل الإقامة', 'residence');
+    if (!SINAI_CITIES.includes(city)) return fail(res, 400, 'اختر المدينة بجنوب سيناء', 'city');
     if (!validPhone(phone)) return fail(res, 400, 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', 'phone');
     if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
     if (!validPassword(password)) return fail(res, 400, 'كلمة السر لازم 8 حروف أو أرقام على الأقل', 'password');
@@ -501,7 +504,7 @@ async function handleApi(req, res, url) {
     const user = {
       id: uid(),
       role: 'manager',
-      name, companyName, companyAddress, nationalId, residence, phone, email,
+      name, companyName, companyAddress, nationalId, residence, city, phone, email,
       salt, passwordHash: hash,
       active: true,
       createdAt: new Date().toISOString()
@@ -988,7 +991,7 @@ async function handleApi(req, res, url) {
     const ws = db.workers.filter((w) => w.companyId === u.id);
     const company = {
       id: u.id, companyName: u.companyName || '', companyAddress: u.companyAddress || '',
-      managerName: u.name || '', nationalId: u.nationalId || '', residence: u.residence || '', email: u.email || '',
+      managerName: u.name || '', nationalId: u.nationalId || '', residence: u.residence || '', city: u.city || '', email: u.email || '',
       createdAt: u.createdAt || null, active: u.active !== false,
       workers: ws.length, workersActive: ws.filter((w) => (w.status || 'active') === 'active').length
     };
@@ -1271,6 +1274,8 @@ function validateWorker(body, existing) {
   const name = clean(body.name, 80);
   const job = clean(body.job, 80);
   const residence = clean(body.residence, 120);
+  // المدينة مطلوبة للعامل الجديد فقط؛ العامل القديم من غير مدينة يفضل زي ما هو لحد ما يتعدل
+  const city = clean(body.city, 60) || (existing && existing.city) || '';
   const nationalId = clean(body.nationalId, 20);
   const address = clean(body.address, 200);
   const maritalStatus = clean(body.maritalStatus, 30);
@@ -1280,6 +1285,8 @@ function validateWorker(body, existing) {
   if (name.length < 3) return { error: 'اكتب اسم العامل', field: 'name' };
   if (job.length < 2) return { error: 'اكتب الوظيفة', field: 'job' };
   if (residence.length < 3) return { error: 'اكتب محل الإقامة', field: 'residence' };
+  if (!existing && !SINAI_CITIES.includes(city)) return { error: 'اختر المدينة بجنوب سيناء', field: 'city' };
+  if (city && !SINAI_CITIES.includes(city)) return { error: 'اختر المدينة بجنوب سيناء من القائمة', field: 'city' };
   if (!validNationalId(nationalId)) return { error: 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)', field: 'nationalId' };
   if (address.length < 3) return { error: 'اكتب عنوان السكن بالتفصيل', field: 'address' };
   if (!maritalStatus) return { error: 'اختر الحالة الاجتماعية', field: 'maritalStatus' };
@@ -1287,7 +1294,7 @@ function validateWorker(body, existing) {
   if (companyName.length < 2) return { error: 'اكتب اسم الشركة', field: 'companyName' };
 
   return {
-    worker: { name, job, residence, nationalId, address, maritalStatus, phone, companyName }
+    worker: { name, job, residence, city, nationalId, address, maritalStatus, phone, companyName }
   };
 }
 
@@ -1318,10 +1325,11 @@ function searchWorkers(q, by) {
     const nameHit = norm(w.name).includes(term);
     const nidHit = digits.length >= 3 && w.nationalId.includes(digits);
     const companyHit = norm(w.companyName).includes(term);
+    const cityHit = norm(w.city).includes(term) && term.length >= 3;
     if (by === 'name') return nameHit;
     if (by === 'nid') return nidHit;
     if (by === 'company') return companyHit;
-    return nameHit || nidHit || companyHit;
+    return nameHit || nidHit || companyHit || cityHit;
   }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 
@@ -1372,12 +1380,12 @@ function seedDemo() {
   const nour = Object.assign({
     id: uid(), role: 'manager', name: 'محمد أحمد علي', companyName: 'شركة النور للمقاولات',
     companyAddress: 'الزقازيق - شارع الجيش - برج النور', nationalId: '28801011234560',
-    residence: 'الزقازيق - الشرقية', phone: '01012345678'
+    residence: 'الزقازيق - الشرقية', city: 'أول شرم', phone: '01012345678'
   }, mk('manager@nour.com', 'Manager@12345'));
   const delta = Object.assign({
     id: uid(), role: 'manager', name: 'سامي حسن عبد الحميد', companyName: 'شركة الدلتا للإنشاءات',
     companyAddress: 'بلبيس - طريق الإسماعيلية - عمارة 7', nationalId: '28806151234511',
-    residence: 'الزقازيق - الشرقية', phone: '01066554433'
+    residence: 'الزقازيق - الشرقية', city: 'دهب', phone: '01066554433'
   }, mk('manager@delta.com', 'Delta@12345'));
   const viewer = Object.assign({ id: uid(), role: 'viewer', name: 'إدارة البحث' }, mk('search@registry.local', 'Search@12345'));
   db.users.push(nour, delta, viewer);
@@ -1387,7 +1395,7 @@ function seedDemo() {
     const back = saveDataUrlImage(imgs.back, 'back');
     const worker = Object.assign({
       id: uid(), companyId: company.id, companyName: company.companyName,
-      companyAddress: company.companyAddress, idFront: front, idBack: back,
+      companyAddress: company.companyAddress, city: company.city || '', idFront: front, idBack: back,
       createdBy: company.name, status: 'active', terminatedAt: null,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     }, w);
@@ -1402,15 +1410,19 @@ function seedDemo() {
     return m;
   };
   const amal = mkMgr('هاني فوزي منصور', 'شركة الأمل للتشييد', 'العاشر من رمضان - المنطقة الصناعية - قطعة 21', '28702021234588', 'العاشر من رمضان', '01022334455', 'manager@amal.com', 'Amal@12345');
+  amal.city = 'طور سيناء';
   const safwa = mkMgr('وائل جمال الدين', 'مؤسسة الصفوة للمقاولات', 'بلبيس - شارع القاهرة - عمارة 15', '28509091234599', 'بلبيس - الشرقية', '01155667788', 'manager@safwa.com', 'Safwa@12345');
+  safwa.city = 'نويبع';
   const nile = mkMgr('طارق نبيل عثمان', 'شركة النيل للتوريدات والمقاولات', 'الزقازيق - شارع الغشام - برج النيل', '28004041234500', 'الزقازيق - الشرقية', '01233445566', 'manager@nile.com', 'Nile@12345');
+  nile.city = 'رأس سدر';
   const sharqia = mkMgr('أسامة رضا الشناوي', 'الشرقية للإنشاءات والصيانة', 'فاقوس - طريق القصاصين - بجوار الحماية المدنية', '28206061234511', 'فاقوس - الشرقية', '01544556677', 'manager@sharqia.com', 'Sharqia@12345');
+  sharqia.city = 'طابا';
   const editor = Object.assign({ id: uid(), role: 'viewer', name: 'مسؤول كارنيه البحث', canEditCard: true }, mk('cards@registry.local', 'Cards@12345'));
   db.users.push(editor);
 
   // كارنيه البحث: عدد الأيام من النهارده (سالب = منتهي)
   const nourWorkers = [
-    { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12 - الدور 3', maritalStatus: 'متزوج', phone: '01012345678', card: 210 },
+    { name: 'أحمد محمد السيد', job: 'فني كهرباء', residence: 'الزقازيق - الشرقية', city: '', nationalId: '29001011234567', address: 'شارع الجيش - عمارة 12 - الدور 3', maritalStatus: 'متزوج', phone: '01012345678', card: 210 },
     { name: 'محمود عبد الرحمن فتحي', job: 'مشرف مواقع', residence: 'بلبيس - الشرقية', nationalId: '29505152345678', address: 'شارع المحطة - بجوار مسجد النور', maritalStatus: 'متزوج', phone: '01123456789', card: 12 },
     { name: 'مصطفى إبراهيم حسن', job: 'عامل بناء', residence: 'منيا القمح - الشرقية', nationalId: '29803153456789', address: 'كفر الشيخ - منيا القمح', maritalStatus: 'أعزب', phone: '01234567890', card: -40 },
     { name: 'كريم سامي عبد الله', job: 'سائق', residence: 'الزقازيق - الشرقية', nationalId: '29208254567890', address: 'حي الزهور - بلوك 7', maritalStatus: 'متزوج', phone: '01555667788', card: -95 },
@@ -1505,6 +1517,9 @@ async function pushToUsers(userIds, payload) {
 }
 
 /* مطابقة مرنة للكلمة المكتوبة: تتجاهل التشكيل والتطويل وتوحّد الألف والياء والتاء المربوطة والمسافات */
+/* مدن جنوب سيناء المسموح بها في التسجيل — القائمة ثابتة ومرتبة */
+const SINAI_CITIES = ['أول شرم', 'ثان شرم', 'طور سيناء', 'أبو رديس', 'أبو زنيمة', 'رأس سدر', 'دهب', 'نويبع', 'طابا', 'سانت كاترين'];
+
 function normConfirm(x) {
   return String(x || '')
     .replace(/[\u0640\u064B-\u0652\u0670\u06D6-\u06ED]/g, '')
