@@ -387,7 +387,7 @@ function publicUser(u) {
 
 // أحدث نسخ الغلاف (أندرويد / ويندوز). تتغير مع كل إصدار جديد.
 const APP_RELEASES = {
-  android: { code: 8, name: '1.8', tag: 'android-v1.8' },   // كود النسخة لسه 8 = من غير تنبيه تحديث جوه التطبيق (هيبقى 9 لما نفعّله)
+  android: { code: 9, name: '1.8', tag: 'android-v1.8' },
   desktop: { name: '1.0.0', tag: 'desktop-v1.0.0' }
 };
 
