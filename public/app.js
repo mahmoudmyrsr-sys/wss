@@ -603,7 +603,7 @@ async function workerDetailView(id) {
     <div style="height:30px"></div>
   </div>`;
   const dw = document.getElementById('del-w'); if (dw) dw.onclick = () => deleteSheet('worker', id, w.name, 0, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
-  document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers');
+  document.querySelector('[data-act="back"]').onclick = () => { const back = state.workerBack; state.workerBack = null; go(back || (state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers')); };
   const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
   document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
   const sv = document.getElementById('scSave');
@@ -970,10 +970,26 @@ function adminResultRow(w) {
 }
 
 function renderCompanies(body, data) {
+  if (typeof state.coQ !== 'string') state.coQ = '';
+  const digits = (x) => String(x || '').replace(/\D/g, '');
   body.innerHTML = `
-    <div class="section-title"><span>الشركات المسجلة</span><span class="count">${data.companies.length}</span></div>
+    <div class="section-title"><span>الشركات المسجلة</span><span class="count" id="co-count">${data.companies.length}</span></div>
     <div class="pad">
-      ${data.companies.length ? data.companies.map((c) => `
+      <input id="co-q" class="input" style="width:100%;margin:0 0 10px" placeholder="دوّر باسم الشركة أو المسؤول أو رقم الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
+      <div id="co-list"></div>
+    </div>`;
+  const list = body.querySelector('#co-list'), q = body.querySelector('#co-q'), cnt = body.querySelector('#co-count');
+  const paint = () => {
+    const term0 = normConfirm(state.coQ);
+    const hit = (c) => {
+      if (!term0) return true;
+      if (normConfirm(c.companyName).includes(term0) || normConfirm(c.name).includes(term0) || normConfirm(c.email || '').includes(term0)) return true;
+      const d = digits(state.coQ);
+      return d.length >= 3 && (digits(c.phone).includes(d) || digits(c.email).includes(d));
+    };
+    const rows = data.companies.filter(hit);
+    cnt.textContent = term0 ? `${rows.length} / ${data.companies.length}` : String(data.companies.length);
+    list.innerHTML = rows.length ? rows.map((c) => `
         <div class="worker" style="align-items:flex-start">
           <div class="wavatar">${esc(initials(c.companyName))}</div>
           <div class="worker-main">
@@ -984,12 +1000,48 @@ function renderCompanies(body, data) {
             <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
             <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
           </div>
-          <div class="badge-role">${c.workerCount} عامل</div>
-        </div>`).join('') : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`}
-    </div>`;
-  body.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
-  body.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
-  body.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
+          <button class="badge-role" data-cw="${c.id}" style="border:1px solid rgba(212,175,55,.45);cursor:pointer;font-family:inherit">${c.workerCount} عامل ‹</button>
+        </div>`).join('') : (term0 ? `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة لـ «${esc(state.coQ)}».</p></div>` : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`);
+    list.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
+    list.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
+    list.querySelectorAll('[data-cw]').forEach((b) => { b.onclick = () => go('#/company/' + b.dataset.cw + '/workers'); });
+    list.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
+  };
+  q.oninput = () => { state.coQ = q.value; paint(); };
+  paint();
+}
+
+async function companyWorkersView(id) {
+  const d = await api('/api/companies/' + id + '/workers');
+  app.innerHTML = `
+  <div class="screen">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">عمال الشركة</div>
+        <span style="width:50px"></span>
+      </div>
+    </div>
+    <div class="pad" style="padding-top:12px">
+      <div class="card" style="padding:14px;margin-bottom:12px">
+        <div style="font-size:17px;font-weight:700">${esc(d.company.companyName)}</div>
+        <div class="muted small">${d.company.workers} عامل · على رأس العمل ${d.company.workersActive}</div>
+      </div>
+      ${d.workers.length ? d.workers.map((w) => `
+        <div class="worker" data-worker="${w.id}" style="cursor:pointer">
+          <div class="wavatar">${esc(initials(w.name))}</div>
+          <div class="worker-main">
+            <div class="worker-name">${esc(w.name)}</div>
+            <div class="worker-meta">${esc(w.job || '—')}</div>
+            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(w.nationalId || '')}</div>
+          </div>
+          <div class="badge-role"${(w.status || 'active') === 'terminated' ? ' style="color:#e05a4f;border-color:rgba(224,90,79,.5)"' : ''}>${(w.status || 'active') === 'terminated' ? 'منتهي' : 'على رأس العمل'}</div>
+        </div>`).join('') : `<div class="empty"><div class="eico">👷</div><p>الشركة دي لسه مفيش فيها عمال.</p></div>`}
+      <div style="height:30px"></div>
+    </div>
+  </div>`;
+  document.querySelector('[data-act="back"]').onclick = () => go('#/company/' + id);
+  document.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => { state.workerBack = '#/company/' + id + '/workers'; go('#/worker/' + el.dataset.worker); }; });
 }
 
 function renderAccounts(body, data) {
@@ -1495,6 +1547,7 @@ async function router() {
     if (parts[0] === 'worker' && parts[1] === 'new' && state.user.role === 'manager') return workerFormView(null);
     if (parts[0] === 'worker' && parts[2] === 'edit' && state.user.role === 'manager') return workerFormView(parts[1]);
     if (parts[0] === 'worker' && parts[1]) return workerDetailView(parts[1]);
+    if (parts[0] === 'company' && parts[1] && parts[2] === 'workers' && ['admin', 'viewer'].includes(state.user.role)) return companyWorkersView(parts[1]);
     if (parts[0] === 'company' && parts[1] && ['admin', 'viewer'].includes(state.user.role)) return companyView(parts[1]);
     if (parts[0] === 'admin' && state.user.role === 'admin') return adminView();
     if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();

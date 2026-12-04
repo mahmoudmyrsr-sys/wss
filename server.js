@@ -997,6 +997,21 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { company });
   }
 
+  const cwm = /^\/api\/companies\/([A-Za-z0-9_-]+)\/workers$/.exec(pathname);
+  if (cwm && method === 'GET') {
+    if (!['viewer', 'admin'].includes(session.role)) return fail(res, 403, 'مش من حقك تشوف البيانات دي');
+    const u = db.users.find((x) => x.id === cwm[1] && x.role === 'manager');
+    if (!u) return fail(res, 404, 'الشركة مش موجودة');
+    const rows = db.workers.filter((w) => w.companyId === u.id)
+      .sort((a, b) => (a.status || 'active') === (b.status || 'active') ? String(a.name).localeCompare(String(b.name)) : ((a.status || 'active') === 'active' ? -1 : 1));
+    if (session.role === 'viewer') logOpen(session, 'company', { company: u.companyName || '', q: 'قائمة عمال الشركة' });
+    return sendJson(res, 200, {
+      company: { id: u.id, companyName: u.companyName || '', workers: rows.length, workersActive: rows.filter((w) => (w.status || 'active') === 'active').length },
+      workers: rows.map((w) => (session.role === 'viewer' ? workerForViewer(w) : workerForManager(w))),
+      count: rows.length
+    });
+  }
+
   /* ---------- لوحة التحكم (أنت) ---------- */
 
   /* ---------- الإشعارات ---------- */
