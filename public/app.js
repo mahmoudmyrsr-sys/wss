@@ -1761,8 +1761,11 @@ async function renderFcmCard() {
         ? 'متربطة بمشروع فايربيز <b>' + esc(st.projectId || '') + '</b> · أجهزة أندرويد مسجلة: <b>' + esc(st.devices || 0) + '</b>'
         : 'لسه مش متربطة. ارفع ملف مفتاح حساب الخدمة من فايربيز (Project settings ← Service accounts ← Generate new private key) عشان الإشعارات توصل على الموبايل في ثانية بدل ما تستنى ربع ساعة.'}</div>
       ${ok ? '<button class="btn btn-ghost btn-sm" id="fcm-test" style="margin-top:10px">إرسال إشعار تجريبي</button>' : ''}
-      <div class="field" style="margin-top:10px"><label>${ok ? 'تغيير المفتاح' : 'ملف المفتاح (JSON)'}</label><input type="file" id="fcm-file" accept=".json,application/json" style="width:100%;font:inherit"></div>
+      <div class="field" style="margin-top:10px"><label>${ok ? 'تغيير المفتاح' : 'ملف المفتاح (JSON)'}</label><input type="file" id="fcm-file" style="width:100%;font:inherit"></div>
       <button class="btn ${ok ? 'btn-ghost' : 'btn-red'}" id="fcm-save">${ok ? 'ارفع مفتاح جديد' : 'ارفع المفتاح'}</button>
+      <div class="muted small" style="margin-top:10px;line-height:1.8">لو الملف مش ظاهر في قايمة الملفات على الموبايل: افتحه على الكمبيوتر أو من تطبيق ملفات بيقرا نص، انسخ كل اللي جواه، والصقه في الخانة اللي تحت.</div>
+      <div class="field"><label>أو الصق نص المفتاح هنا</label><textarea id="fcm-text" rows="3" placeholder='{ "type": "service_account", ... }' style="width:100%;padding:10px;border:1px solid var(--line);border-radius:12px;font:inherit;direction:ltr;text-align:left"></textarea></div>
+      <button class="btn btn-ghost btn-sm" id="fcm-save-text">ارفع النص الملصوق</button>
       <div class="muted small" style="margin-top:8px">المفتاح بيتحفظ على السيرفر بس، وعمره ما بيظهر على الشاشة ولا في السجل.</div>
     </div>`;
   const t = box.querySelector('#fcm-test');
@@ -1772,17 +1775,24 @@ async function renderFcmCard() {
       toast(r.sent ? 'اتبعت إشعار تجريبي لـ ' + r.sent + ' جهاز' : 'مفيش أجهزة أندرويد مسجلة لحد دلوقتي', !r.sent);
     } catch (e) { toast(e.message || 'حصل خطأ', true); }
   };
-  box.querySelector('#fcm-save').onclick = async () => {
-    const f = box.querySelector('#fcm-file').files[0];
-    if (!f) return toast('اختار ملف المفتاح الأول', true);
-    if (f.size > 20000) return toast('الملف كبير أوي — مش شكله مفتاح فايربيز', true);
+  const uploadKey = async (text) => {
+    if (!text || text.length < 40) return toast('مفيش نص كفاية — انسخ الملف كله', true);
+    if (text.length > 20000) return toast('النص كبير أوي — مش شكله مفتاح فايربيز', true);
     try {
-      const text = await f.text();
       const r = await api('/api/admin/fcm-key', { method: 'POST', body: { json: text } });
       toast('تم ربط الإشعارات بمشروع ' + r.projectId);
       renderFcmCard();
     } catch (e) { toast(e.message || 'الملف مش صالح', true); }
   };
+  box.querySelector('#fcm-save').onclick = async () => {
+    const f = box.querySelector('#fcm-file').files[0];
+    if (!f) return toast('اختار ملف المفتاح الأول، أو الصق نصه في الخانة اللي تحت', true);
+    if (f.size > 20000) return toast('الملف كبير أوي — مش شكله مفتاح فايربيز', true);
+    let text = '';
+    try { text = await f.text(); } catch (e) { return toast('مقدرتش أقرا الملف ده — الصق نصه في الخانة اللي تحت', true); }
+    uploadKey(text);
+  };
+  box.querySelector('#fcm-save-text').onclick = () => uploadKey(box.querySelector('#fcm-text').value.trim());
 }
 
 /* طلب إذن الإشعارات تلقائي بعد الدخول (نافذة ودية + زر السماح، ويتكرر بعد 3 أيام لو اتأجل) */
