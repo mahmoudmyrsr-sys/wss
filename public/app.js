@@ -911,7 +911,11 @@ async function adminView() {
   document.querySelector('[data-act="menu"]').onclick = () => accountSheet();
   { const on = document.querySelector('.tab.on'); if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   document.querySelectorAll('[data-tab]').forEach((b) => {
-    b.onclick = () => { state.tab = b.dataset.tab; adminView(); };
+    b.onclick = () => {
+      state.tab = b.dataset.tab;
+      try { history.replaceState(null, '', '#/admin/' + state.tab); } catch (e) { }
+      adminView();
+    };
   });
   const body = document.getElementById('admin-body');
   if (state.tab === 'search') renderAdminSearch(body);
@@ -1551,6 +1555,7 @@ function downscale(file, maxSide, quality) {
 
 /* ------------------------------ التوجيه ------------------------------ */
 
+const ADMIN_TABS = ['search', 'companies', 'accounts', 'notify', 'devices', 'trash', 'log', 'helpers', 'resets'];
 function homeRoute(user) {
   if (user.role === 'admin') return '#/admin';
   if (user.role === 'viewer') return '#/search';
@@ -1582,7 +1587,10 @@ async function router() {
     if (parts[0] === 'worker' && parts[1]) return workerDetailView(parts[1]);
     if (parts[0] === 'company' && parts[1] && parts[2] === 'workers' && ['admin', 'viewer'].includes(state.user.role)) return companyWorkersView(parts[1]);
     if (parts[0] === 'company' && parts[1] && ['admin', 'viewer'].includes(state.user.role)) return companyView(parts[1]);
-    if (parts[0] === 'admin' && state.user.role === 'admin') return adminView();
+    if (parts[0] === 'admin' && state.user.role === 'admin') {
+      if (ADMIN_TABS.includes(parts[1])) state.tab = parts[1];
+      return adminView();
+    }
     if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();
   } catch (err) {
     if (err.status === 401) { state.user = null; return loginView(); }
@@ -1695,6 +1703,7 @@ async function showAnnouncement() {
 function renderNotify(body) {
   body.innerHTML = `
     <div class="pad" style="margin-top:10px">
+      <div id="fcmcard"></div>
       <div class="card" style="padding:14px">
         <h3 style="margin:0 0 10px;font-size:16px">إرسال إشعار</h3>
         <div class="field"><label>العنوان</label><input id="nt" maxlength="60" placeholder="مثال: تنبيه مهم"></div>
@@ -1719,6 +1728,7 @@ function renderNotify(body) {
     if (da) da.onclick = () => confirmSheet('حذف كل الإشعارات؟', 'كل الإشعارات اللي بعتها بإيدك هتتشال من قايمة الإشعارات عند الكل ومن السجل ده. تنبيهات انتهاء الكارنيه التلقائية مش هتتأثر.', async () => { try { await api('/api/admin/announcements', { method: 'DELETE' }); toast('اتحذفت كل الإشعارات'); loadHist(); } catch (e) { toast(e.message, true); } }, 'نعم، احذف الكل');
   };
   loadHist();
+  renderFcmCard();
   document.getElementById('na').onchange = () => { document.getElementById('ncwrap').style.display = document.getElementById('na').value === 'company' ? '' : 'none'; };
   api('/api/admin/overview').then(({ companies }) => {
     const list = companies.filter((c) => c.active).sort((x, y) => String(x.companyName).localeCompare(String(y.companyName), 'ar'));
@@ -1736,6 +1746,44 @@ function renderNotify(body) {
   };
 }
 
+
+/* الإشعارات الفورية على أندرويد عن طريق فايربيز: ربط المفتاح وحالة الأجهزة */
+async function renderFcmCard() {
+  const box = document.getElementById('fcmcard');
+  if (!box) return;
+  let st = null;
+  try { st = await api('/api/admin/fcm'); } catch (e) { box.innerHTML = ''; return; }
+  const ok = !!(st && st.configured);
+  box.innerHTML = `
+    <div class="card" style="padding:14px;margin-bottom:12px">
+      <h3 style="margin:0 0 8px;font-size:16px">الإشعارات الفورية (أندرويد)</h3>
+      <div class="muted small" style="line-height:1.8">${ok
+        ? 'متربطة بمشروع فايربيز <b>' + esc(st.projectId || '') + '</b> · أجهزة أندرويد مسجلة: <b>' + esc(st.devices || 0) + '</b>'
+        : 'لسه مش متربطة. ارفع ملف مفتاح حساب الخدمة من فايربيز (Project settings ← Service accounts ← Generate new private key) عشان الإشعارات توصل على الموبايل في ثانية بدل ما تستنى ربع ساعة.'}</div>
+      ${ok ? '<button class="btn btn-ghost btn-sm" id="fcm-test" style="margin-top:10px">إرسال إشعار تجريبي</button>' : ''}
+      <div class="field" style="margin-top:10px"><label>${ok ? 'تغيير المفتاح' : 'ملف المفتاح (JSON)'}</label><input type="file" id="fcm-file" accept=".json,application/json" style="width:100%;font:inherit"></div>
+      <button class="btn ${ok ? 'btn-ghost' : 'btn-red'}" id="fcm-save">${ok ? 'ارفع مفتاح جديد' : 'ارفع المفتاح'}</button>
+      <div class="muted small" style="margin-top:8px">المفتاح بيتحفظ على السيرفر بس، وعمره ما بيظهر على الشاشة ولا في السجل.</div>
+    </div>`;
+  const t = box.querySelector('#fcm-test');
+  if (t) t.onclick = async () => {
+    try {
+      const r = await api('/api/admin/fcm-test', { method: 'POST' });
+      toast(r.sent ? 'اتبعت إشعار تجريبي لـ ' + r.sent + ' جهاز' : 'مفيش أجهزة أندرويد مسجلة لحد دلوقتي', !r.sent);
+    } catch (e) { toast(e.message || 'حصل خطأ', true); }
+  };
+  box.querySelector('#fcm-save').onclick = async () => {
+    const f = box.querySelector('#fcm-file').files[0];
+    if (!f) return toast('اختار ملف المفتاح الأول', true);
+    if (f.size > 20000) return toast('الملف كبير أوي — مش شكله مفتاح فايربيز', true);
+    try {
+      const text = await f.text();
+      const r = await api('/api/admin/fcm-key', { method: 'POST', body: { json: text } });
+      toast('تم ربط الإشعارات بمشروع ' + r.projectId);
+      renderFcmCard();
+    } catch (e) { toast(e.message || 'الملف مش صالح', true); }
+  };
+}
 
 /* طلب إذن الإشعارات تلقائي بعد الدخول (نافذة ودية + زر السماح، ويتكرر بعد 3 أيام لو اتأجل) */
 let pushAsked = false;

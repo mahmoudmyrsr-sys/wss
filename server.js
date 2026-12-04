@@ -13,6 +13,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const push = require('./push');
+const fcm = require('./fcm');
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
@@ -513,6 +514,8 @@ async function handleApi(req, res, url) {
     db.users.push(user);
     saveDbNow();
     setCookie(res, 'sid', makeSession(user.id), SESSION_TTL_MS / 1000);
+    const regAdmins = db.users.filter((x) => x.role === 'admin').map((x) => x.id);
+    pushToUsers(regAdmins, { id: user.id, title: 'شركة جديدة سجلت', body: 'شركة «' + companyName + '» عملت حساب جديد باسم ' + name + '. افتح تبويب الشركات.', url: '/#/admin/companies' }).catch(() => {});
     return sendJson(res, 201, { user: publicUser(user) });
   }
 
@@ -547,7 +550,11 @@ async function handleApi(req, res, url) {
     const user = db.users.find((u) => u.role === 'manager' && u.phone === phone && (!nationalId || u.nationalId === nationalId));
     const open = db.resets.find((r) => r.status === 'open' && ((user && r.userId === user.id) || (!user && !r.userId && r.phone === phone)));
     if (open) open.createdAt = new Date().toISOString();
-    else db.resets.push({ id: uid(), userId: user ? user.id : null, phone, nationalId, note, status: 'open', createdAt: new Date().toISOString() });
+    else {
+      db.resets.push({ id: uid(), userId: user ? user.id : null, phone, nationalId, note, status: 'open', createdAt: new Date().toISOString() });
+      const resetAdmins = db.users.filter((x) => x.role === 'admin').map((x) => x.id);
+      pushToUsers(resetAdmins, { id: 'reset-' + phone, title: 'طلب استرجاع كلمة سر', body: 'في طلب استرجاع كلمة سر من رقم ' + phone + (user ? ' (' + (user.companyName || user.name) + ')' : ' (مفيش حساب مطابق)') + '. افتح تبويب استرجاع.', url: '/#/admin/resets' }).catch(() => {});
+    }
     saveDbNow();
     return sendJson(res, 200, { ok: true });
   }
@@ -1035,6 +1042,44 @@ async function handleApi(req, res, url) {
     saveDbNow();
     return sendJson(res, 200, { ok: true });
   }
+  /* تسجيل جهاز أندرويد عشان توصله إشعارات فورية */
+  if (pathname === '/api/push/fcm' && method === 'POST') {
+    if (!session) return fail(res, 401, 'لازم تسجل الدخول الأول');
+    const body = await readBody(req);
+    const token = String((body && body.token) || '').trim();
+    if (token.length < 40 || token.length > 4096) return fail(res, 400, 'توكن غير صالح');
+    db.fcm.tokens = (db.fcm.tokens || []).filter((x) => x.token !== token);
+    db.fcm.tokens.push({ id: uid(), userId: session.id, token, platform: 'android', createdAt: new Date().toISOString() });
+    const mine = db.fcm.tokens.filter((x) => x.userId === session.id);
+    if (mine.length > 5) { const drop = new Set(mine.slice(0, mine.length - 5).map((x) => x.token)); db.fcm.tokens = db.fcm.tokens.filter((x) => !drop.has(x.token)); }
+    saveDbNow();
+    return sendJson(res, 200, { ok: true });
+  }
+  /* حالة الإشعارات الفورية في لوحة الإدارة — من غير ما نرجّع المفتاح نفسه أبدًا */
+  if (pathname === '/api/admin/fcm' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    return sendJson(res, 200, {
+      configured: !!FCM_KEY,
+      projectId: FCM_KEY ? FCM_KEY.projectId : null,
+      clientEmail: FCM_KEY ? FCM_KEY.clientEmail : null,
+      devices: (db.fcm.tokens || []).length
+    });
+  }
+  if (pathname === '/api/admin/fcm-key' && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    if (hit('fcmkey|' + session.id, 10, 3600 * 1000)) return fail(res, 429, 'محاولات كتير. جرب بعد شوية');
+    const body = await readBody(req);
+    try { FCM_KEY = fcm.saveKey(DATA_DIR, String((body && body.json) || '')); }
+    catch (e) { return fail(res, 400, (e && e.message) || 'الملف مش صالح'); }
+    logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'device', q: 'ربط إشعارات فايربيز بمشروع ' + FCM_KEY.projectId });
+    return sendJson(res, 200, { ok: true, projectId: FCM_KEY.projectId, clientEmail: FCM_KEY.clientEmail });
+  }
+  if (pathname === '/api/admin/fcm-test' && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    if (!FCM_KEY) return fail(res, 400, 'مفتاح فايربيز مش متسجل');
+    const out = await fcmToUsers([session.id], { id: uid(), title: 'إشعار تجريبي', body: 'لو وصلك الإشعار ده يبقى الإشعارات الفورية شغالة ✓', url: '/#/admin' });
+    return sendJson(res, 200, out);
+  }
   if (pathname === '/api/reminders' && method === 'GET') {
     if (session.role !== 'manager') return sendJson(res, 200, { items: [] });
     const items = db.reminders.filter((r) => {
@@ -1493,11 +1538,13 @@ function seedDemo() {
 
 seedDemo();
 db.push = db.push || { subs: [] };
+db.fcm = db.fcm || { tokens: [] };
 db.announcements = db.announcements || [];
 db.reminders = db.reminders || [];
 db.trash = db.trash || [];
 db.resets = db.resets || [];
 const VAPID = push.loadVapid(DATA_DIR);
+let FCM_KEY = fcm.loadKey(DATA_DIR);
 
 const AUDIENCES = { all: ['manager', 'viewer'], managers: ['manager'], viewers: ['viewer'] };
 function announcementsFor(user) {
@@ -1512,6 +1559,22 @@ const cairoToday = () => process.env.TEST_TODAY || new Date().toLocaleDateString
 const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
 const arDate = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
+/* إشعارات أندرويد الفورية (Firebase) — بتتبعت مع الويب بوش في نفس الوقت */
+async function fcmToUsers(userIds, payload) {
+  if (!FCM_KEY) return { devices: 0, sent: 0, failed: 0 };
+  const ids = new Set(userIds);
+  const toks = (db.fcm.tokens || []).filter((x) => ids.has(x.userId));
+  if (!toks.length) return { devices: 0, sent: 0, failed: 0 };
+  const results = await Promise.all(toks.map((t) => fcm.send(FCM_KEY, t.token, payload).then((r) => ({ t, r }))));
+  let sent = 0, failed = 0; const dead = new Set();
+  for (const { t, r } of results) {
+    if (r.ok) { sent++; t.lastOk = new Date().toISOString(); }
+    else { failed++; if (r.dead) dead.add(t.token); }
+  }
+  if (dead.size) { db.fcm.tokens = db.fcm.tokens.filter((x) => !dead.has(x.token)); saveDb(); }
+  return { devices: toks.length, sent, failed };
+}
+
 async function pushToUsers(userIds, payload) {
   const ids = new Set(userIds);
   const subs = db.push.subs.filter((x) => ids.has(x.userId));
@@ -1519,7 +1582,8 @@ async function pushToUsers(userIds, payload) {
   let sent = 0, failed = 0; const dead = new Set();
   for (const { sub, r } of results) { if (r.ok) sent++; else { failed++; if (r.status === 404 || r.status === 410) dead.add(sub.endpoint); } }
   if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
-  return { devices: subs.length, sent, failed };
+  const android = await fcmToUsers(userIds, payload).catch(() => ({ devices: 0, sent: 0, failed: 0 }));
+  return { devices: subs.length, sent, failed, android };
 }
 
 /* مطابقة مرنة للكلمة المكتوبة: تتجاهل التشكيل والتطويل وتوحّد الألف والياء والتاء المربوطة والمسافات */
