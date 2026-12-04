@@ -6,6 +6,8 @@ const path = require('node:path');
 const https = require('node:https');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
+/* عنوان خدمة فايربيز — بيتغيّر في الاختبار المحلي بس، والقيمة الافتراضية هي العنوان الحقيقي */
+const FCM_BASE = process.env.FCM_BASE || 'https://fcm.googleapis.com';
 const KEY_FILE = 'fcm-service-account.json';
 
 function keyPath(dataDir) { return path.join(dataDir, KEY_FILE); }
@@ -38,7 +40,8 @@ function postJson(urlStr, headers, bodyStr) {
   return new Promise((resolve) => {
     let u;
     try { u = new URL(urlStr); } catch { return resolve({ ok: false, status: 0, error: 'bad url' }); }
-    const req = https.request(u, { method: 'POST', timeout: 15000, headers: { ...headers, 'Content-Length': Buffer.byteLength(bodyStr) } }, (res) => {
+    const lib = u.protocol === 'http:' ? require('node:http') : https;
+    const req = lib.request(u, { method: 'POST', timeout: 15000, headers: { ...headers, 'Content-Length': Buffer.byteLength(bodyStr) } }, (res) => {
       let out = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { if (out.length < 20000) out += c; });
@@ -99,7 +102,7 @@ async function send(sa, token, payload) {
       android: { priority: 'high' }
     }
   };
-  const r = await postJson('https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(sa.projectId) + '/messages:send',
+  const r = await postJson(FCM_BASE + '/v1/projects/' + encodeURIComponent(sa.projectId) + '/messages:send',
     { 'content-type': 'application/json', authorization: 'Bearer ' + at }, JSON.stringify(msg));
   if (r.ok) return { ok: true };
   const err = (r.json && r.json.error) || {};

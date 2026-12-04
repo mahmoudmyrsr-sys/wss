@@ -1127,15 +1127,13 @@ async function handleApi(req, res, url) {
     if (text.length < 2) return fail(res, 400, 'اكتب نص الإشعار', 'body');
     if (!audience) return fail(res, 400, 'اختار مين يوصله الإشعار', 'audience');
     const users = target ? [target] : db.users.filter((u) => AUDIENCES[audience].includes(u.role) && u.active !== false);
-    const ids = new Set(users.map((u) => u.id));
-    const subs = db.push.subs.filter((x) => ids.has(x.userId));
-    const a = { id: uid(), title, body: text, audience, createdAt: new Date().toISOString(), by: session.id, users: users.length, devices: subs.length, sent: 0, failed: 0 };
+    const a = { id: uid(), title, body: text, audience, createdAt: new Date().toISOString(), by: session.id, users: users.length, devices: 0, sent: 0, failed: 0 };
     if (target) { a.companyId = target.id; a.companyName = target.companyName || target.name; }
     db.announcements.push(a);
-    const results = await Promise.all(subs.map((sub) => push.sendPush(VAPID, sub, { id: a.id, title, body: text, url: '/' }, 'mailto:admin@registry.local').then((r) => ({ sub, r }))));
-    const dead = new Set();
-    for (const { sub, r } of results) { if (r.ok) a.sent++; else { a.failed++; if (r.status === 404 || r.status === 410) dead.add(sub.endpoint); } }
-    if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
+    // نفس المسار المشترك: إشعارات المتصفح + إشعارات الموبايل الفورية
+    const out = await pushToUsers(users.map((u) => u.id), { id: a.id, title, body: text, url: '/' }).catch(() => ({ devices: 0, sent: 0, failed: 0 }));
+    a.devices = out.devices; a.sent = out.sent; a.failed = out.failed;
+    if (out.android) { a.androidDevices = out.android.devices; a.androidSent = out.android.sent; }
     saveDbNow();
     return sendJson(res, 201, { announcement: a });
   }
