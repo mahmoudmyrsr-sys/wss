@@ -57,6 +57,14 @@ function go(hash) {
   window.scrollTo({ top: 0 });
 }
 
+/* رجوع بيستبدل الخطوة الحالية بدل ما يضيف خطوة جديدة، عشان زرار رجوع الموبايل ميعملش لوب */
+function goReplace(hash) {
+  if (location.hash === hash) return router();
+  history.replaceState(null, '', hash);
+  window.scrollTo({ top: 0 });
+  router();
+}
+
 function topbar(title, sub, opts = {}) {
   return `
   <div class="topbar">
@@ -550,7 +558,7 @@ async function companyView(id) {
     ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-co" style="margin-top:14px">🗑 حذف الشركة</button></div>' : ''}
     <div style="height:30px"></div>
   </div>`;
-  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(state.user.role === 'admin' ? '#/admin' : '#/search');
+  document.querySelector('[data-act="back"]').onclick = () => goReplace(state.user.role === 'admin' ? '#/admin' : '#/search');
   const dco = document.getElementById('del-co'); if (dco) dco.onclick = () => deleteSheet('company', id, c.companyName, c.workers, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
 }
 
@@ -603,7 +611,7 @@ async function workerDetailView(id) {
     <div style="height:30px"></div>
   </div>`;
   const dw = document.getElementById('del-w'); if (dw) dw.onclick = () => deleteSheet('worker', id, w.name, 0, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
-  document.querySelector('[data-act="back"]').onclick = () => { const back = state.workerBack; state.workerBack = null; go(back || (state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers')); };
+  document.querySelector('[data-act="back"]').onclick = () => { const back = state.workerBack; state.workerBack = null; goReplace(back || (state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers')); };
   const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
   document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
   const sv = document.getElementById('scSave');
@@ -1040,7 +1048,7 @@ async function companyWorkersView(id) {
       <div style="height:30px"></div>
     </div>
   </div>`;
-  document.querySelector('[data-act="back"]').onclick = () => go('#/company/' + id);
+  document.querySelector('[data-act="back"]').onclick = () => { if (state.user.role === 'admin') { state.tab = 'companies'; return goReplace('#/admin'); } goReplace('#/search'); };
   document.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => { state.workerBack = '#/company/' + id + '/workers'; go('#/worker/' + el.dataset.worker); }; });
 }
 
