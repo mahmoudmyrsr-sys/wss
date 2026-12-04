@@ -182,6 +182,8 @@ function emailProblem(v) {
 }
 
 const SINAI_CITIES = ['أول شرم', 'ثان شرم', 'طور سيناء', 'أبو رديس', 'أبو زنيمة', 'رأس سدر', 'دهب', 'نويبع', 'طابا', 'سانت كاترين'];
+const cityFilterOptions = (cur) => ['<option value="">كل المدن</option>']
+  .concat(SINAI_CITIES.map((c) => `<option value="${esc(c)}"${cur === c ? ' selected' : ''}>${esc(c)}</option>`)).join('');
 const cityOptions = (cur) => ['<option value="">اختر المدينة</option>']
   .concat(SINAI_CITIES.map((c) => `<option value="${esc(c)}"${cur === c ? ' selected' : ''}>${esc(c)}</option>`)).join('');
 
@@ -926,6 +928,7 @@ async function adminView() {
 function renderAdminSearch(body) {
   body.innerHTML = `
     <div class="pad" style="margin-top:8px">
+      <select id="acity" class="input" style="width:100%;margin-bottom:10px">${cityFilterOptions(state.city)}</select>
       <div class="search light">
         <span class="ico">🔍</span>
         <input id="aq" placeholder="اسم / رقم قومي / اسم شركة" value="${esc(state.q)}">
@@ -938,7 +941,7 @@ function renderAdminSearch(body) {
       }).join('')}
     </div>
     <div id="aresults" class="pad" style="margin-top:12px"></div>
-    <div class="pad" style="margin-top:6px"><a class="btn btn-ghost btn-sm" style="display:block;text-align:center;text-decoration:none" href="/api/admin/export.csv" download>تصدير كل البيانات (CSV)</a></div>`;
+    <div class="pad" style="margin-top:6px"><a class="btn btn-ghost btn-sm" id="aexport" style="display:block;text-align:center;text-decoration:none" href="/api/admin/export.csv" download>تصدير النتائج (CSV)</a></div>`;
 
   const input = document.getElementById('aq');
   const run = async () => {
@@ -950,10 +953,12 @@ function renderAdminSearch(body) {
       return;
     }
     box.innerHTML = `<p class="muted small">جاري البحث…</p>`;
-    const res = await api(`/api/search?q=${encodeURIComponent(q)}&by=${state.by}`);
+    const res = await api(`/api/search?q=${encodeURIComponent(q)}&by=${state.by}${state.city ? '&city=' + encodeURIComponent(state.city) : ''}`);
+    const ex = document.getElementById('aexport');
+    if (ex) ex.href = `/api/admin/export.csv?q=${encodeURIComponent(q)}&by=${encodeURIComponent(state.by)}${state.city ? '&city=' + encodeURIComponent(state.city) : ''}`;
     box.innerHTML = res.count
-      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
-      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج مطابقة.</p></div>`;
+      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج${state.city ? ' · المدينة: ' + esc(state.city) : ''}</span><span class="count">${res.count}</span></div>` + res.results.map(adminResultRow).join('')
+      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج مطابقة${state.city ? ' في ' + esc(state.city) : ''}.</p></div>`;
     box.querySelectorAll('[data-worker]').forEach((el) => { el.onclick = () => go('#/worker/' + el.dataset.worker); });
     box.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
   };
@@ -961,6 +966,7 @@ function renderAdminSearch(body) {
   body.querySelectorAll('[data-by]').forEach((c) => {
     c.onclick = () => { state.by = c.dataset.by; body.querySelectorAll('[data-by]').forEach((x) => x.classList.toggle('on', x === c)); run(); };
   });
+  document.getElementById('acity').onchange = (e) => { state.city = e.target.value; run(); };
   if (state.q.length >= 3) run();
 }
 
@@ -993,20 +999,25 @@ function renderCompanies(body, data) {
   body.innerHTML = `
     <div class="section-title"><span>الشركات المسجلة</span><span class="count" id="co-count">${data.companies.length}</span></div>
     <div class="pad">
-      <input id="co-q" class="input" style="width:100%;margin:0 0 10px" placeholder="دوّر باسم الشركة أو المسؤول أو المدينة أو رقم الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
+      <div style="display:flex;gap:8px;margin:0 0 10px">
+        <input id="co-q" class="input" style="flex:1;margin:0" placeholder="اسم الشركة / المسؤول / الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
+        <select id="co-city" class="input" style="width:130px;margin:0">${cityFilterOptions(state.coCity || '')}</select>
+      </div>
       <div id="co-list"></div>
     </div>`;
   const list = body.querySelector('#co-list'), q = body.querySelector('#co-q'), cnt = body.querySelector('#co-count');
   const paint = () => {
     const term0 = normConfirm(state.coQ);
+    const wantCity = SINAI_CITIES.includes(state.coCity || '') ? state.coCity : '';
     const hit = (c) => {
+      if (wantCity && c.city !== wantCity) return false;
       if (!term0) return true;
       if (normConfirm(c.companyName).includes(term0) || normConfirm(c.name).includes(term0) || normConfirm(c.email || '').includes(term0) || normConfirm(c.city || '').includes(term0)) return true;
       const d = digits(state.coQ);
       return d.length >= 3 && (digits(c.phone).includes(d) || digits(c.email).includes(d));
     };
     const rows = data.companies.filter(hit);
-    cnt.textContent = term0 ? `${rows.length} / ${data.companies.length}` : String(data.companies.length);
+    cnt.textContent = (term0 || wantCity) ? `${rows.length} / ${data.companies.length}` : String(data.companies.length);
     list.innerHTML = rows.length ? rows.map((c) => `
         <div class="worker" style="align-items:flex-start">
           <div class="wavatar">${esc(initials(c.companyName))}</div>
@@ -1019,13 +1030,14 @@ function renderCompanies(body, data) {
             <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
           </div>
           <button class="badge-role" data-cw="${c.id}" style="border:1px solid rgba(212,175,55,.45);cursor:pointer;font-family:inherit">${c.workerCount} عامل ‹</button>
-        </div>`).join('') : (term0 ? `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة لـ «${esc(state.coQ)}».</p></div>` : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`);
+        </div>`).join('') : ((term0 || wantCity) ? `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة${term0 ? ' لـ «' + esc(state.coQ) + '»' : ''}${wantCity ? ' في ' + esc(wantCity) : ''}.</p></div>` : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`);
     list.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
     list.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
     list.querySelectorAll('[data-cw]').forEach((b) => { b.onclick = () => go('#/company/' + b.dataset.cw + '/workers'); });
     list.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
   };
   q.oninput = () => { state.coQ = q.value; paint(); };
+  body.querySelector('#co-city').onchange = (e) => { state.coCity = e.target.value; paint(); };
   paint();
 }
 
@@ -1147,6 +1159,7 @@ function viewerView() {
   <div class="screen">
     ${topbar('بحث العاملين', 'حساب بحث فقط')}
     <div class="pad" style="margin-top:14px">
+      <select id="vcity" class="input" style="width:100%;margin-bottom:10px">${cityFilterOptions(state.city)}</select>
       <div class="search light">
         <span class="ico">🔍</span>
         <input id="vq" placeholder="اكتب الاسم أو الرقم القومي أو اسم الشركة" value="${esc(state.q)}">
@@ -1165,9 +1178,9 @@ function viewerView() {
     state.q = q;
     const box = document.getElementById('vresults');
     if (q.length < 3) { box.innerHTML = `<div class="empty"><div class="eico">🔎</div><p>اكتب 3 حروف على الأقل.</p></div>`; return; }
-    const res = await api('/api/search?q=' + encodeURIComponent(q));
+    const res = await api('/api/search?q=' + encodeURIComponent(q) + (state.city ? '&city=' + encodeURIComponent(state.city) : ''));
     box.innerHTML = res.count
-      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج</span><span class="count">${res.count}</span></div>` + res.results.map((w) => `
+      ? companyTotalsBox(res.companies) + `<div class="section-title" style="margin:0 0 8px"><span>النتائج${state.city ? ' · المدينة: ' + esc(state.city) : ''}</span><span class="count">${res.count}</span></div>` + res.results.map((w) => `
         <div class="worker${expCls(w)}" data-open="${w.id}" style="cursor:pointer">
           <div class="wavatar">${esc(initials(w.name))}</div>
           <div class="worker-main">
@@ -1180,7 +1193,7 @@ function viewerView() {
             ${statusBadges(w)}
           </div>
         </div>`).join('')
-      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج.</p></div>`;
+      : `<div class="empty"><div class="eico">🙁</div><p>مفيش نتائج${state.city ? ' في ' + esc(state.city) : ''}.</p></div>`;
     box.querySelectorAll('[data-open]').forEach((el) => { el.onclick = (ev) => { if (ev.target.closest('.scard')) return; go('#/worker/' + el.dataset.open); }; });
     box.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
     box.querySelectorAll('[data-cardsave]').forEach((b) => {
@@ -1191,6 +1204,7 @@ function viewerView() {
     });
   };
   input.oninput = () => { clearTimeout(input._t); input._t = setTimeout(run, 260); };
+  document.getElementById('vcity').onchange = (e) => { state.city = e.target.value; run(); };
 }
 
 /* ------------------------------ عناصر مساعدة ------------------------------ */

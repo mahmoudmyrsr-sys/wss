@@ -976,10 +976,11 @@ async function handleApi(req, res, url) {
     const q = clean(url.searchParams.get('q') || '', 60);
     if (q.length < 3) return sendJson(res, 200, { results: [], count: 0, note: 'اكتب 3 حروف على الأقل' });
     const by = url.searchParams.get('by') || 'auto';
-    const rows = searchWorkers(q, by).map(withPrevious);
-    if (session.role === 'viewer') logSearch(session, q, by, rows.length);
+    const city = SINAI_CITIES.includes(clean(url.searchParams.get('city') || '', 60)) ? clean(url.searchParams.get('city') || '', 60) : '';
+    const rows = searchWorkers(q, by, city).map(withPrevious);
+    if (session.role === 'viewer') logSearch(session, city ? q + ' · ' + city : q, by, rows.length);
     const mapped = session.role === 'viewer' ? rows.map(workerForViewer) : rows;
-    return sendJson(res, 200, { results: mapped, count: mapped.length, companies: companyTotals(q, by), scope: session.role === 'viewer' ? 'limited' : 'full' });
+    return sendJson(res, 200, { results: mapped, count: mapped.length, city, companies: companyTotals(q, by, city), scope: session.role === 'viewer' ? 'limited' : 'full' });
   }
 
   /* ---------- بيانات المسؤول عن الشركة (الإدارة + حسابات البحث) ---------- */
@@ -1250,7 +1251,8 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/admin/export.csv' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     const q = clean(url.searchParams.get('q') || '', 60);
-    const rows = q ? searchWorkers(q, url.searchParams.get('by') || 'auto') : db.workers;
+    const exCity = SINAI_CITIES.includes(clean(url.searchParams.get('city') || '', 60)) ? clean(url.searchParams.get('city') || '', 60) : '';
+    const rows = q ? searchWorkers(q, url.searchParams.get('by') || 'auto', exCity) : (exCity ? db.workers.filter((w) => w.city === exCity) : db.workers);
     const head = ['الاسم', 'الوظيفة', 'الرقم القومي', 'الإقامة', 'المدينة بجنوب سيناء', 'السكن', 'الحالة الاجتماعية', 'الهاتف', 'الشركة', 'تاريخ الإضافة', 'كارنيه البحث (تاريخ الانتهاء)', 'حالة كارنيه البحث', 'الحالة الوظيفية', 'تاريخ الفصل'];
     const cardLabel = (w) => { if (!w.searchCardExpiry) return 'غير مسجل'; const d = Math.round((new Date(w.searchCardExpiry + 'T00:00:00Z') - Date.now()) / 86400000); return d < 0 ? 'منتهي' : d <= 60 ? 'ينتهي قريبا' : 'ساري'; };
     const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
@@ -1306,11 +1308,13 @@ function norm(t) {
     .replace(/ (الدين)(?= |$)/g, '$1');
 }
 // لما الكلمة تطابق اسم شركة: إجمالي عمال كل شركة مطابقة (كل العمال في السجل، مش بس اللي ظهروا في النتيجة)
-function companyTotals(q, by) {
+function companyTotals(q, by, city) {
   if (by === 'name' || by === 'nid') return [];
   const term = norm(q); if (!term) return [];
+  const wantCity = SINAI_CITIES.includes(city) ? city : '';
   const m = new Map();
   for (const w of db.workers) {
+    if (wantCity && w.city !== wantCity) continue;
     const k = norm(w.companyName); if (!k || !k.includes(term)) continue;
     const e = m.get(k) || { name: w.companyName, total: 0, active: 0, terminated: 0, ids: {} };
     e.ids[w.companyId] = (e.ids[w.companyId] || 0) + 1; e.total++; if ((w.status || 'active') === 'active') e.active++; else e.terminated++;
@@ -1318,10 +1322,12 @@ function companyTotals(q, by) {
   }
   return [...m.values()].map((e) => { const ids = Object.keys(e.ids).sort((a, b) => e.ids[b] - e.ids[a]); delete e.ids; e.companyId = ids[0] || null; return e; }).sort((a, b) => b.total - a.total).slice(0, 10);
 }
-function searchWorkers(q, by) {
+function searchWorkers(q, by, city) {
   const term = norm(q);
   const digits = q.replace(/\D/g, '');
+  const wantCity = SINAI_CITIES.includes(city) ? city : '';
   return db.workers.filter((w) => {
+    if (wantCity && w.city !== wantCity) return false;
     const nameHit = norm(w.name).includes(term);
     const nidHit = digits.length >= 3 && w.nationalId.includes(digits);
     const companyHit = norm(w.companyName).includes(term);
