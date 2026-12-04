@@ -1,6 +1,16 @@
 /* WSS — واجهة التطبيق (Vanilla JS، بدون مكتبات) */
 'use strict';
 
+/* معرّف الجهاز: بيتحفظ في كوكي طويل وفي التخزين المحلي. حسابات البحث بتحتاج موافقة الإدارة على كل جهاز. */
+(function () {
+  const m = /(?:^|; )wssdev=([a-f0-9]{32})/.exec(document.cookie || '');
+  let id = m ? m[1] : '';
+  try { if (!id) id = localStorage.getItem('wss_dev') || ''; } catch (e) { /* ignore */ }
+  if (!/^[a-f0-9]{32}$/.test(id)) id = Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  try { localStorage.setItem('wss_dev', id); } catch (e) { /* ignore */ }
+  document.cookie = 'wssdev=' + id + '; Path=/; Max-Age=315360000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+})();
+
 const app = document.getElementById('app');
 const state = { user: null, workers: [], admin: null, q: '', by: 'auto', tab: 'search', viewerResults: null };
 
@@ -19,6 +29,8 @@ async function api(path, opts = {}) {
     const err = new Error(data.error || 'حصل خطأ، جرب تاني');
     err.field = data.field;
     err.status = res.status;
+    err.code = data.code;
+    if (data.code === 'device' && typeof state !== 'undefined' && state.user && state.user.role === 'viewer') { state.user.device = data.device || 'pending'; setTimeout(() => router(), 0); }
     throw err;
   }
   return data;
@@ -788,7 +800,7 @@ async function renderTermsLog(body) {
 
 async function renderSearchLog(body) {
   const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
-  const KIND = { helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
+  const KIND = { device: 'جهاز', helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
   const load = async () => {
     const p = new URLSearchParams();
     if (f.user) p.set('user', f.user);
@@ -800,7 +812,7 @@ async function renderSearchLog(body) {
   const draw = async () => {
     const d = await load();
     const row = (e) => {
-      const what = (e.kind === 'deleted' || e.kind === 'helper') ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
+      const what = (e.kind === 'deleted' || e.kind === 'helper' || e.kind === 'device') ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
         : e.kind === 'photo' ? `${esc(e.worker)} · ${e.side === 'back' ? 'ضهر' : 'وش'} البطاقة`
         : e.kind === 'open' ? `${esc(e.worker)} · ${esc(e.company || '')}`
         : esc(e.company || '');
@@ -863,6 +875,7 @@ async function adminView() {
       <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
+      <button class="tab ${state.tab === 'devices' ? 'on' : ''}" data-tab="devices">الأجهزة${data.stats.devices ? ' (' + data.stats.devices + ')' : ''}</button>
       <button class="tab ${state.tab === 'log' ? 'on' : ''}" data-tab="log">السجل</button>
       <button class="tab ${state.tab === 'helpers' ? 'on' : ''}" data-tab="helpers">المساعدين</button>
       <button class="tab ${state.tab === 'resets' ? 'on' : ''}" data-tab="resets">استرجاع${data.stats.resets ? ' (' + data.stats.resets + ')' : ''}</button>
@@ -882,6 +895,7 @@ async function adminView() {
   if (state.tab === 'notify') renderNotify(body);
   if (state.tab === 'resets') renderResets(body);
   if (state.tab === 'log') renderSearchLog(body);
+  if (state.tab === 'devices') renderDevices(body);
   if (state.tab === 'helpers') renderHelpers(body);
 }
 
@@ -1111,7 +1125,7 @@ function accountSheet() {
       <h3>${esc(u.name)}</h3>
       <p>${esc(u.email)}${u.companyName ? ' · ' + esc(u.companyName) : ''}</p>
       <div class="badge-role">${u.role === 'admin' ? 'إدارة السجل' : u.role === 'viewer' ? 'بحث فقط' : u.isHelper ? 'مساعد مسؤول الشركة' : 'مسؤول شركة'}</div>
-      ${u.role === 'admin' ? '' : '<div id="push-box" style="margin-top:14px"></div>'}
+      <div id="push-box" style="margin-top:14px"></div>
       <div style="height:16px"></div>
       ${u.role === 'manager' && !u.isHelper ? '<button class="btn btn-ghost" data-a="helpers" style="margin-bottom:10px">👥 المساعدين</button>' : ''}
       <button class="btn btn-ghost" data-a="pw" style="margin-bottom:10px">تغيير كلمة السر</button>
@@ -1207,6 +1221,46 @@ async function renderHelpers(body) {
   body.innerHTML = `<div class="section-title"><span>كل المساعدين</span><span class="count">${d.helpers.length}</span></div><div class="pad"><input class="input" id="hq" placeholder="بحث باسم المساعد أو الشركة أو الموبايل" style="width:100%;margin-bottom:10px"><div id="hl"></div></div>`;
   draw('');
   document.getElementById('hq').oninput = (e) => draw(e.target.value.trim());
+}
+
+function devicePendingView() {
+  const st = state.user.device;
+  const msg = st === 'pending' || !st ? ['في انتظار موافقة الإدارة', 'ده جهاز جديد على حساب البحث. بعتنا طلب للإدارة، ولما توافق هتفتح الشاشة لوحدها. ممنوع عرض أي بيانات قبل الموافقة.']
+    : st === 'missing' ? ['مش قادر أحدد الجهاز', 'فعّل الكوكيز في المتصفح وافتح الصفحة تاني.']
+    : ['الجهاز ده مش مسموح له', 'الإدارة رفضت الجهاز ده أو ألغت اعتماده. كلم الإدارة لو محتاج تدخل منه.'];
+  app.innerHTML = `
+  <div class="screen" id="dev-pend">
+    <div class="topbar" style="border-radius:0 0 22px 22px"><div class="topbar-row"><span style="width:50px"></span><div class="brand-title">اعتماد الجهاز</div><span style="width:50px"></span></div></div>
+    <div class="card" style="text-align:center;padding:28px 18px">
+      <div style="font-size:46px;margin-bottom:10px">${st === 'pending' || !st ? '⏳' : '🔒'}</div>
+      <h3 style="margin-bottom:10px">${msg[0]}</h3>
+      <p class="muted small" style="line-height:1.9">${msg[1]}</p>
+      <p class="muted small" style="margin-top:10px">الحساب: ${esc(state.user.name || '')}</p>
+      <button class="btn btn-ghost" id="dev-ref" style="margin-top:16px">تحديث الحالة</button>
+      <button class="link" id="dev-out" style="margin-top:12px">تسجيل الخروج</button>
+    </div>
+  </div>`;
+  const check = async () => {
+    try { const { user } = await api('/api/me'); if (!user) { state.user = null; location.hash = '#/login'; return router(); } if (user.device !== state.user.device) { state.user = user; router(); } } catch (e) { /* ignore */ }
+  };
+  document.getElementById('dev-ref').onclick = check;
+  document.getElementById('dev-out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); state.user = null; location.hash = '#/login'; router(); };
+  if (st === 'pending' || !st) { const t = setInterval(() => { if (!document.getElementById('dev-pend')) { clearInterval(t); return; } check(); }, 5000); }
+}
+
+async function renderDevices(body) {
+  body.innerHTML = '<div class="empty">تحميل…</div>';
+  let d; try { d = await api('/api/admin/devices'); } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; return; }
+  const ST = { pending: 'في الانتظار', approved: 'معتمد', rejected: 'مرفوض', revoked: 'ملغي' };
+  const btns = (x) => x.status === 'pending' ? `<button class="btn btn-sm" data-dv="${x.id}" data-act="approve">موافقة</button><button class="btn btn-ghost btn-sm" data-dv="${x.id}" data-act="reject" style="color:#e05a4f">رفض</button>`
+    : x.status === 'approved' ? `<button class="btn btn-ghost btn-sm" data-dv="${x.id}" data-act="revoke" style="color:#e05a4f">إلغاء الاعتماد</button>`
+    : `<button class="btn btn-ghost btn-sm" data-dv="${x.id}" data-act="approve">موافقة</button>`;
+  body.innerHTML = `<div class="section-title"><span>أجهزة حسابات البحث</span><span class="count">${d.devices.length}</span></div><div class="pad">
+    <p class="muted small" style="margin-bottom:10px">أي جهاز جديد بيدخل بحساب بحث بيستنى موافقتك قبل ما يشوف أي بيانات.</p>
+    ${d.devices.length ? d.devices.map((x) => `<div class="card" style="padding:12px;margin-bottom:8px;${x.status === 'pending' ? 'border-color:#d4af37' : ''}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(x.account)}</b><span class="muted small">${ST[x.status] || x.status}</span></div><div class="worker-meta">${esc(x.label)}</div><div class="worker-meta">طلب: ${esc(fmtDT(x.createdAt))}${x.approvedAt ? ' · اعتماد: ' + esc(fmtDT(x.approvedAt)) : ''}</div>${x.lastSeen ? `<div class="worker-meta">آخر استخدام: ${esc(fmtDT(x.lastSeen))}</div>` : ''}<div style="display:flex;gap:8px;margin-top:8px">${btns(x)}</div></div>`).join('') : '<div class="empty"><div class="eico">📱</div><p>مفيش أجهزة لسه.</p></div>'}</div>`;
+  body.querySelectorAll('[data-dv]').forEach((b) => b.onclick = async () => {
+    try { await api('/api/admin/devices/' + b.dataset.dv, { method: 'POST', body: { action: b.dataset.act } }); toast('تم'); renderDevices(body); } catch (e) { toast(e.message, true); }
+  });
 }
 
 function confirmSheet(title, text, onYes, yesLabel) {
@@ -1352,6 +1406,7 @@ async function router() {
   }
   if (state.user.isHelper && state.user.needsTerms) return helperTermsView();
   if (state.user.mustChange || hash === '#/password') return passwordView();
+  if (state.user.role === 'viewer' && state.user.device !== 'approved') return devicePendingView();
   if (state.user.needsTerms) return termsGateView();
   showAnnouncement();
   maybeAskPush();
@@ -1520,7 +1575,7 @@ function renderNotify(body) {
 /* طلب إذن الإشعارات تلقائي بعد الدخول (نافذة ودية + زر السماح، ويتكرر بعد 3 أيام لو اتأجل) */
 let pushAsked = false;
 async function maybeAskPush() {
-  if (pushAsked || !state.user || state.user.role === 'admin') return;
+  if (pushAsked || !state.user) return;
   pushAsked = true;
   try {
     if (inApk) { try { WSSApp.enableNotifications(); } catch (e) { /* نسخة قديمة */ } return; }

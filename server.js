@@ -350,6 +350,16 @@ const HELPER_TERMS = [
   'مخالفة الشروط تعرضني للمساءلة القانونية حسب قانون حماية البيانات الشخصية.'
 ];
 const HELPER_TERMS_TEXT = 'شروط استخدام حساب المساعد\n' + HELPER_TERMS.map((t, i) => (i + 1) + '. ' + t).join('\n');
+const devHash = (id) => crypto.createHash('sha256').update('wssdev|' + id).digest('hex');
+const DEVICE_MAX = 30;
+function devLabel(ua) {
+  ua = String(ua || '');
+  if (/WSSApp/i.test(ua)) return 'تطبيق أندرويد (APK)';
+  if (/Electron/i.test(ua)) return 'تطبيق ويندوز';
+  const os = /Android/i.test(ua) ? 'أندرويد' : /iPhone|iPad|iPod/i.test(ua) ? 'آيفون/آيباد' : /Windows/i.test(ua) ? 'ويندوز' : /Mac OS/i.test(ua) ? 'ماك' : /Linux/i.test(ua) ? 'لينكس' : 'جهاز غير معروف';
+  const br = /Edg\//i.test(ua) ? 'Edge' : /Firefox/i.test(ua) ? 'Firefox' : /Chrome|CriOS/i.test(ua) ? 'Chrome' : /Safari/i.test(ua) ? 'Safari' : 'متصفح';
+  return br + ' على ' + os;
+}
 function publicUser(u) {
   const hm = u.role === 'helper' ? db.users.find((x) => x.id === u.companyId) : null;   // المساعد بيظهر للتطبيق كمسؤول شركة بصلاحيات أقل
   const helperUser = u.role === 'helper';
@@ -423,6 +433,26 @@ async function handleApi(req, res, url) {
   const { pathname } = url;
   const method = req.method;
   const session = readSession(cookies(req).sid);
+  const rawDev = cookies(req).wssdev || '';
+  const devId = /^[a-f0-9]{32}$/.test(rawDev) ? rawDev : '';
+  // جهاز حساب البحث: بيتسجل "في الانتظار" أول مرة، ولازم الإدارة توافق عليه
+  function devOf(u) {
+    if (!u || u.role !== 'viewer') return null;
+    if (!devId) return { status: 'missing' };
+    db.devices = db.devices || [];
+    const h = devHash(devId);
+    let d = db.devices.find((x) => x.userId === u.id && x.hash === h);
+    const now = new Date().toISOString();
+    if (!d) {
+      if (db.devices.filter((x) => x.userId === u.id).length >= DEVICE_MAX) return { status: 'rejected' };
+      d = { id: uid(), userId: u.id, hash: h, label: devLabel(req.headers['user-agent']), status: 'pending', createdAt: now, lastSeen: now };
+      db.devices.push(d); saveDbNow();
+      const admins = db.users.filter((x) => x.role === 'admin').map((x) => x.id);
+      pushToUsers(admins, { id: d.id, title: 'جهاز جديد يطلب الموافقة', body: 'حساب البحث «' + (u.name || u.email) + '» دخل من ' + d.label + '. افتح تبويب الأجهزة للموافقة أو الرفض.', url: '/#/admin' }).catch(() => {});
+    } else if (Date.now() - Date.parse(d.lastSeen || 0) > 300000) { d.lastSeen = now; saveDb(); }
+    return d;
+  }
+  const pu = (u) => { const o = publicUser(u); if (u.role === 'viewer') { const d = devOf(u); o.device = d ? d.status : 'missing'; } return o; };
   const isHelper = !!session && session.role === 'helper';
   const isCo = !!session && (session.role === 'manager' || isHelper);   // مسؤول شركة أو مساعد
   const cid = !session ? null : isHelper ? session.companyId : session.id;
@@ -500,7 +530,7 @@ async function handleApi(req, res, url) {
     }
     noteAttempt(key, true);
     setCookie(res, 'sid', makeSession(user.id), SESSION_TTL_MS / 1000);
-    return sendJson(res, 200, { user: publicUser(user) });
+    return sendJson(res, 200, { user: pu(user) });
   }
 
   if (pathname === '/api/auth/forgot' && method === 'POST') {
@@ -530,7 +560,7 @@ async function handleApi(req, res, url) {
     session.salt = salt; session.passwordHash = hash; session.mustChange = false; session.sessionsValidFrom = Date.now();
     saveDbNow();
     setCookie(res, 'sid', makeSession(session.id), SESSION_TTL_MS / 1000);
-    return sendJson(res, 200, { user: publicUser(session) });
+    return sendJson(res, 200, { user: pu(session) });
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -540,7 +570,7 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/me' && method === 'GET') {
     if (!session) return sendJson(res, 200, { user: null });
-    return sendJson(res, 200, { user: publicUser(session) });
+    return sendJson(res, 200, { user: pu(session) });
   }
 
   /* ---------- نسخ احتياطي: قراءة فقط، بتوكن سري (SYNC_TOKEN) ---------- */
@@ -580,6 +610,10 @@ async function handleApi(req, res, url) {
   }
   if (isHelper && session.helperTermsVersion !== HELPER_TERMS_VERSION && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم توافق على شروط المساعد الأول', code: 'terms' });
   if (session.mustChange === true && pathname !== '/api/auth/change-password') return sendJson(res, 403, { error: 'لازم تغيّر كلمة السر المؤقتة الأول', code: 'mustChange' });
+  if (session.role === 'viewer') {
+    const dv = devOf(session);
+    if (!dv || dv.status !== 'approved') return sendJson(res, 403, { error: 'الجهاز ده لسه ما اتوافقش عليه من الإدارة', code: 'device', device: dv ? dv.status : 'missing' });
+  }
 
   if (pathname === '/api/auth/accept-terms' && method === 'POST') {
     if (session.role !== 'manager') return fail(res, 403, 'غير مسموح');
@@ -659,6 +693,33 @@ async function handleApi(req, res, url) {
     saveDbNow();
     helperLog(session, (body.active ? 'تفعيل المساعد بواسطة الإدارة: ' : 'إيقاف المساعد بواسطة الإدارة: ') + h.name, c ? c.companyName : '');
     return sendJson(res, 200, { helper: helperOut(h) });
+  }
+
+  /* ---------- أجهزة حسابات البحث (موافقة الإدارة) ---------- */
+  if (pathname === '/api/admin/devices' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    const rows = (db.devices || []).map((d) => { const u = db.users.find((x) => x.id === d.userId); return { id: d.id, account: u ? u.name : '', email: u ? u.email : '', label: d.label, status: d.status, createdAt: d.createdAt, approvedAt: d.approvedAt || '', lastSeen: d.lastSeen || '' }; });
+    const order = { pending: 0, approved: 1, rejected: 2, revoked: 2 };
+    rows.sort((a, b) => (order[a.status] - order[b.status]) || String(b.createdAt).localeCompare(String(a.createdAt)));
+    return sendJson(res, 200, { devices: rows });
+  }
+  const devAct = /^\/api\/admin\/devices\/([0-9a-f-]{36})$/.exec(pathname);
+  if (devAct && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const d = (db.devices || []).find((x) => x.id === devAct[1]);
+    if (!d) return fail(res, 404, 'الجهاز غير موجود');
+    const body = await readBody(req);
+    const u = db.users.find((x) => x.id === d.userId);
+    const act = body.action;
+    if (act === 'approve') { d.status = 'approved'; d.approvedAt = new Date().toISOString(); }
+    else if (act === 'reject') d.status = 'rejected';
+    else if (act === 'revoke') d.status = 'revoked';
+    else return fail(res, 400, 'طلب غير صحيح');
+    d.decidedAt = new Date().toISOString();
+    saveDbNow();
+    const verb = { approve: 'موافقة على جهاز', reject: 'رفض جهاز', revoke: 'إلغاء جهاز' }[act];
+    logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'device', q: verb + ' (' + d.label + ') لحساب البحث: ' + (u ? u.name : '') });
+    return sendJson(res, 200, { ok: true });
   }
 
   /* ---------- العاملين (مسؤول الشركة) ---------- */
@@ -1045,7 +1106,8 @@ async function handleApi(req, res, url) {
         companies: companies.length,
         workers: db.workers.length,
         viewers: db.users.filter((u) => u.role === 'viewer').length,
-        resets: db.resets.filter((r) => r.status === 'open').length
+        resets: db.resets.filter((r) => r.status === 'open').length,
+        devices: (db.devices || []).filter((d) => d.status === 'pending').length
       },
       companies: companies.map((c) => ({
         ...publicUser(c),
@@ -1101,6 +1163,7 @@ async function handleApi(req, res, url) {
     if (user.role !== 'viewer') return fail(res, 400, 'الحذف متاح لحسابات البحث فقط');
     logFlush(user.id);
     db.users = db.users.filter((u) => u.id !== user.id);
+    db.devices = (db.devices || []).filter((d) => d.userId !== user.id);
     logWrite({ t: new Date().toISOString(), uid: user.id, user: user.name || '', kind: 'deleted', q: 'اتحذف الحساب بواسطة الإدارة' });
     saveDbNow();
     return sendJson(res, 200, { ok: true });
