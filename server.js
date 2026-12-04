@@ -722,6 +722,72 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  /* ---------- سلة المحذوفات (الإدارة فقط، 30 يوم) ---------- */
+  const TRASH_MS = 30 * 86400000;
+  const trashOut = (e) => ({ id: e.id, kind: e.kind, label: e.label, companyName: e.companyName || '', deletedAt: e.deletedAt, deletedBy: e.deletedBy, daysLeft: Math.max(0, Math.ceil((Date.parse(e.purgeAt) - Date.now()) / 86400000)), workers: e.kind === 'company' ? e.data.workers.length : undefined, helpers: e.kind === 'company' ? e.data.helpers.length : undefined });
+  const trashLog = (q, company) => logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'trash', q, company: company || '' });
+  if (pathname === '/api/admin/trash' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    return sendJson(res, 200, { items: db.trash.slice().sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt))).map(trashOut), days: 30 });
+  }
+  if (pathname === '/api/admin/trash/delete' && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const body = await readBody(req);
+    const now = new Date().toISOString(), purgeAt = new Date(Date.now() + TRASH_MS).toISOString();
+    const typed = String(body.confirm || '').trim();
+    if (body.kind === 'worker') {
+      const w = db.workers.find((x) => x.id === String(body.id || ''));
+      if (!w) return fail(res, 404, 'العامل غير موجود');
+      if (typed !== 'حذف' && typed !== w.name) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم العامل للتأكيد', 'confirm');
+      db.workers = db.workers.filter((x) => x.id !== w.id);
+      db.trash.push({ id: uid(), kind: 'worker', label: w.name, companyName: w.companyName || '', deletedAt: now, deletedBy: session.name || '', purgeAt, data: { worker: w } });
+      saveDbNow();
+      trashLog('حذف عامل (للسلة): ' + w.name, w.companyName);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (body.kind === 'company') {
+      const c = db.users.find((x) => x.id === String(body.id || '') && x.role === 'manager');
+      if (!c) return fail(res, 404, 'الشركة غير موجودة');
+      if (typed !== 'حذف' && typed !== c.companyName) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم الشركة للتأكيد', 'confirm');
+      if (body.confirm2 !== true) return fail(res, 400, 'مطلوب التأكيد الأخير', 'confirm2');
+      const workers = db.workers.filter((x) => x.companyId === c.id);
+      const helpers = db.users.filter((x) => x.role === 'helper' && x.companyId === c.id);
+      const rems = db.reminders.filter((r) => r.userId === c.id);
+      const ids = new Set([c.id].concat(helpers.map((h) => h.id)));
+      db.workers = db.workers.filter((x) => x.companyId !== c.id);
+      db.users = db.users.filter((x) => !ids.has(x.id));
+      db.reminders = db.reminders.filter((r) => r.userId !== c.id);
+      if (db.push && db.push.subs) db.push.subs = db.push.subs.filter((x) => !ids.has(x.userId));
+      db.trash.push({ id: uid(), kind: 'company', label: c.companyName || c.name, companyName: c.companyName || '', deletedAt: now, deletedBy: session.name || '', purgeAt, data: { user: c, workers, helpers, reminders: rems } });
+      saveDbNow();
+      trashLog('حذف شركة (للسلة): ' + (c.companyName || c.name) + ' ومعاها ' + workers.length + ' عامل و' + helpers.length + ' مساعد', c.companyName);
+      return sendJson(res, 200, { ok: true, workers: workers.length });
+    }
+    return fail(res, 400, 'طلب غير صحيح');
+  }
+  const trashRestore = /^\/api\/admin\/trash\/([0-9a-f-]{36})\/restore$/.exec(pathname);
+  if (trashRestore && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const e = db.trash.find((x) => x.id === trashRestore[1]);
+    if (!e) return fail(res, 404, 'العنصر غير موجود في السلة');
+    if (e.kind === 'worker') {
+      const w = e.data.worker;
+      if (!db.users.some((u) => u.id === w.companyId && u.role === 'manager')) return fail(res, 409, 'شركة العامل ده محذوفة. استرجع الشركة الأول');
+      if (db.workers.some((x) => x.companyId === w.companyId && x.nationalId === w.nationalId)) return fail(res, 409, 'الرقم القومي ده مضاف حاليا في نفس الشركة');
+      db.workers.push(w);
+    } else {
+      const d = e.data;
+      const mails = [d.user.email].concat(d.helpers.map((h) => h.email));
+      if (db.users.some((u) => mails.includes(u.email))) return fail(res, 409, 'إيميل من حسابات الشركة ده مستخدم حاليا في حساب تاني');
+      if (db.users.some((u) => u.id === d.user.id)) return fail(res, 409, 'الشركة موجودة بالفعل');
+      db.users.push(d.user); d.helpers.forEach((h) => db.users.push(h)); d.workers.forEach((w) => db.workers.push(w)); d.reminders.forEach((r) => db.reminders.push(r));
+    }
+    db.trash = db.trash.filter((x) => x.id !== e.id);
+    saveDbNow();
+    trashLog('استرجاع من السلة: ' + e.label + (e.kind === 'company' ? ' (شركة)' : ' (عامل)'), e.companyName);
+    return sendJson(res, 200, { ok: true });
+  }
+
   /* ---------- العاملين (مسؤول الشركة) ---------- */
   if (pathname === '/api/workers/export.csv' && method === 'GET') {
     if (!isCo) return fail(res, 403, 'الملف ده لمسؤولي الشركات');
@@ -794,15 +860,7 @@ async function handleApi(req, res, url) {
 
     if (method === 'GET' && session.role === 'viewer') logOpen(session, 'open', { wid: worker.id, worker: worker.name, company: worker.companyName });
     if (method === 'GET') return sendJson(res, 200, { worker: session.role === 'viewer' ? workerForViewer(withPrevious(worker)) : workerForManager(worker) });
-    if (method === 'DELETE') {
-      if (session.role !== 'admin') return fail(res, 403, 'الحذف النهائي متاح للإدارة فقط');
-      db.workers = db.workers.filter((w) => w.id !== worker.id);
-      [worker.idFront, worker.idBack].forEach((f) => {
-        if (f) fs.promises.unlink(path.join(UPLOAD_DIR, f)).catch(() => {});
-      });
-      saveDbNow();
-      return sendJson(res, 200, { ok: true });
-    }
+    if (method === 'DELETE') return fail(res, 405, 'الحذف بيتم من حساب الإدارة (سلة المحذوفات)');
     if (method === 'PUT') {
       if (!isCo) return fail(res, 403, 'التعديل متاح لمسؤول الشركة فقط');
       const body = await readBody(req);
@@ -1107,7 +1165,8 @@ async function handleApi(req, res, url) {
         workers: db.workers.length,
         viewers: db.users.filter((u) => u.role === 'viewer').length,
         resets: db.resets.filter((r) => r.status === 'open').length,
-        devices: (db.devices || []).filter((d) => d.status === 'pending').length
+        devices: (db.devices || []).filter((d) => d.status === 'pending').length,
+        trash: db.trash.length
       },
       companies: companies.map((c) => ({
         ...publicUser(c),
@@ -1402,6 +1461,7 @@ seedDemo();
 db.push = db.push || { subs: [] };
 db.announcements = db.announcements || [];
 db.reminders = db.reminders || [];
+db.trash = db.trash || [];
 db.resets = db.resets || [];
 const VAPID = push.loadVapid(DATA_DIR);
 
@@ -1427,6 +1487,22 @@ async function pushToUsers(userIds, payload) {
   if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
   return { devices: subs.length, sent, failed };
 }
+
+function purgeTrash() {
+  const now = Date.now();
+  const gone = db.trash.filter((e) => Date.parse(e.purgeAt) < now);
+  if (!gone.length) return 0;
+  for (const e of gone) {
+    const ws = e.kind === 'worker' ? [e.data.worker] : e.data.workers;
+    for (const w of ws) [w.idFront, w.idBack].forEach((f) => { if (f) fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(f))).catch(() => {}); });
+    logWrite({ t: new Date().toISOString(), uid: 'system', user: 'النظام', kind: 'trash', q: 'حذف نهائي بعد 30 يوم: ' + e.label + (e.kind === 'company' ? ' (شركة)' : ' (عامل)'), company: e.companyName || '' });
+  }
+  db.trash = db.trash.filter((e) => Date.parse(e.purgeAt) >= now);
+  saveDbNow();
+  return gone.length;
+}
+setTimeout(() => { try { purgeTrash(); } catch (e) { console.error(e); } }, 60000).unref();
+setInterval(() => { try { purgeTrash(); } catch (e) { console.error(e); } }, 6 * 3600 * 1000).unref();
 
 let reminderRunning = false;
 async function checkCardReminders() {

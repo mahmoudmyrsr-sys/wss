@@ -547,9 +547,11 @@ async function companyView(id) {
       ${kv('حالة الحساب', c.active ? 'مفعّل' : 'موقوف')}
       ${kv('تاريخ التسجيل', c.createdAt ? fmtDate(c.createdAt) : '—')}
     </div>
+    ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-co" style="margin-top:14px">🗑 حذف الشركة</button></div>' : ''}
     <div style="height:30px"></div>
   </div>`;
   document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(state.user.role === 'admin' ? '#/admin' : '#/search');
+  const dco = document.getElementById('del-co'); if (dco) dco.onclick = () => deleteSheet('company', id, c.companyName, c.workers, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
 }
 
 function historyBlock(w){
@@ -597,8 +599,10 @@ async function workerDetailView(id) {
         <div class="id-photo"><img src="/api/workers/${w.id}/photo/back" alt="ضهر البطاقة"><span class="tag">الضهر</span></div>
       </div>
     </div>
+    ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-w" style="margin-top:14px">🗑 حذف العامل</button></div>' : ''}
     <div style="height:30px"></div>
   </div>`;
+  const dw = document.getElementById('del-w'); if (dw) dw.onclick = () => deleteSheet('worker', id, w.name, 0, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
   document.querySelector('[data-act="back"]').onclick = () => go(state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers');
   const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
   document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
@@ -800,7 +804,7 @@ async function renderTermsLog(body) {
 
 async function renderSearchLog(body) {
   const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
-  const KIND = { device: 'جهاز', helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
+  const KIND = { trash: 'سلة المحذوفات', device: 'جهاز', helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
   const load = async () => {
     const p = new URLSearchParams();
     if (f.user) p.set('user', f.user);
@@ -812,7 +816,7 @@ async function renderSearchLog(body) {
   const draw = async () => {
     const d = await load();
     const row = (e) => {
-      const what = (e.kind === 'deleted' || e.kind === 'helper' || e.kind === 'device') ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
+      const what = (e.kind === 'deleted' || e.kind === 'helper' || e.kind === 'device' || e.kind === 'trash') ? esc(e.q) : e.kind === 'search' ? `«${esc(e.q)}» ${e.by && e.by !== 'auto' ? '(' + (e.by === 'nid' ? 'رقم قومي' : 'اسم') + ')' : ''} · ${e.n} نتيجة`
         : e.kind === 'photo' ? `${esc(e.worker)} · ${e.side === 'back' ? 'ضهر' : 'وش'} البطاقة`
         : e.kind === 'open' ? `${esc(e.worker)} · ${esc(e.company || '')}`
         : esc(e.company || '');
@@ -876,6 +880,7 @@ async function adminView() {
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
       <button class="tab ${state.tab === 'devices' ? 'on' : ''}" data-tab="devices">الأجهزة${data.stats.devices ? ' (' + data.stats.devices + ')' : ''}</button>
+      <button class="tab ${state.tab === 'trash' ? 'on' : ''}" data-tab="trash">المحذوفات${data.stats.trash ? ' (' + data.stats.trash + ')' : ''}</button>
       <button class="tab ${state.tab === 'log' ? 'on' : ''}" data-tab="log">السجل</button>
       <button class="tab ${state.tab === 'helpers' ? 'on' : ''}" data-tab="helpers">المساعدين</button>
       <button class="tab ${state.tab === 'resets' ? 'on' : ''}" data-tab="resets">استرجاع${data.stats.resets ? ' (' + data.stats.resets + ')' : ''}</button>
@@ -895,6 +900,7 @@ async function adminView() {
   if (state.tab === 'notify') renderNotify(body);
   if (state.tab === 'resets') renderResets(body);
   if (state.tab === 'log') renderSearchLog(body);
+  if (state.tab === 'trash') renderTrash(body);
   if (state.tab === 'devices') renderDevices(body);
   if (state.tab === 'helpers') renderHelpers(body);
 }
@@ -976,12 +982,14 @@ function renderCompanies(body, data) {
             <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
             <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
+            <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
           </div>
           <div class="badge-role">${c.workerCount} عامل</div>
         </div>`).join('') : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`}
     </div>`;
   body.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
   body.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
+  body.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
 }
 
 function renderAccounts(body, data) {
@@ -1260,6 +1268,46 @@ async function renderDevices(body) {
     ${d.devices.length ? d.devices.map((x) => `<div class="card" style="padding:12px;margin-bottom:8px;${x.status === 'pending' ? 'border-color:#d4af37' : ''}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(x.account)}</b><span class="muted small">${ST[x.status] || x.status}</span></div><div class="worker-meta">${esc(x.label)}</div><div class="worker-meta">طلب: ${esc(fmtDT(x.createdAt))}${x.approvedAt ? ' · اعتماد: ' + esc(fmtDT(x.approvedAt)) : ''}</div>${x.lastSeen ? `<div class="worker-meta">آخر استخدام: ${esc(fmtDT(x.lastSeen))}</div>` : ''}<div style="display:flex;gap:8px;margin-top:8px">${btns(x)}</div></div>`).join('') : '<div class="empty"><div class="eico">📱</div><p>مفيش أجهزة لسه.</p></div>'}</div>`;
   body.querySelectorAll('[data-dv]').forEach((b) => b.onclick = async () => {
     try { await api('/api/admin/devices/' + b.dataset.dv, { method: 'POST', body: { action: b.dataset.act } }); toast('تم'); renderDevices(body); } catch (e) { toast(e.message, true); }
+  });
+}
+
+function deleteSheet(kind, id, name, extra, done) {
+  const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
+  const isCo = kind === 'company';
+  wrap.innerHTML = `<div class="sheet"><h3>${isCo ? 'حذف الشركة' : 'حذف العامل'}</h3>
+    <p style="line-height:1.9;margin:8px 0">هتحذف «${esc(name)}»${isCo ? ` ومعاها <b>${extra} عامل</b> وكل مساعديها` : ''}. العنصر بيروح لسلة المحذوفات وتقدر ترجعه خلال 30 يوم، وبعدها بيتمسح نهائي هو وصور البطاقات.</p>
+    <label class="scard-hint" style="display:block;font-weight:700;margin-top:6px">اكتب «حذف» أو ${isCo ? 'اسم الشركة' : 'اسم العامل'} للتأكيد</label>
+    <input id="dl-typed" class="input" style="width:100%;margin:6px 0 4px" autocomplete="off">
+    <div class="err" id="dl-err" style="display:block;color:#ff8a98;min-height:18px"></div>
+    <button class="btn btn-danger" data-a="go" disabled>${isCo ? 'التالي' : 'حذف'}</button>
+    <button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button></div>`;
+  document.body.appendChild(wrap);
+  const inp = wrap.querySelector('#dl-typed'), go_ = wrap.querySelector('[data-a="go"]');
+  inp.oninput = () => { const t = inp.value.trim(); go_.disabled = !(t === 'حذف' || t === name); };
+  wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
+  let step = 1;
+  go_.onclick = async () => {
+    if (isCo && step === 1) {
+      step = 2;
+      wrap.querySelector('h3').textContent = 'تأكيد أخير';
+      wrap.querySelector('p').innerHTML = `آخر تأكيد: حذف الشركة «${esc(name)}» هيشيل <b>${extra} عامل</b> معاها. هتلاقيها في سلة المحذوفات 30 يوم.`;
+      wrap.querySelector('label').style.display = 'none'; inp.style.display = 'none';
+      go_.textContent = 'تأكيد حذف الشركة وعمالها'; return;
+    }
+    go_.disabled = true;
+    try { await api('/api/admin/trash/delete', { method: 'POST', body: { kind, id, confirm: inp.value.trim(), confirm2: isCo } }); wrap.remove(); toast('اتنقل لسلة المحذوفات'); done(); }
+    catch (e) { wrap.querySelector('#dl-err').textContent = e.message; go_.disabled = false; }
+  };
+}
+
+async function renderTrash(body) {
+  body.innerHTML = '<div class="empty">تحميل…</div>';
+  let d; try { d = await api('/api/admin/trash'); } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; return; }
+  body.innerHTML = `<div class="section-title"><span>سلة المحذوفات</span><span class="count">${d.items.length}</span></div><div class="pad">
+    <p class="muted small" style="margin-bottom:10px">أي عامل أو شركة تحذفها بتفضل هنا ${d.days} يوم وتقدر ترجعها، وبعدها بتتمسح نهائي مع صور البطاقات.</p>
+    ${d.items.length ? d.items.map((x) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(x.label)}</b><span class="muted small">${x.kind === 'company' ? 'شركة' : 'عامل'}</span></div>${x.kind === 'worker' ? `<div class="worker-meta">الشركة: ${esc(x.companyName)}</div>` : `<div class="worker-meta">${x.workers} عامل · ${x.helpers} مساعد</div>`}<div class="worker-meta">اتحذف: ${esc(fmtDT(x.deletedAt))} · بواسطة ${esc(x.deletedBy)}</div><div class="worker-meta">باقي ${x.daysLeft} يوم قبل المسح النهائي</div><div style="margin-top:8px"><button class="btn btn-sm" data-rs="${x.id}">استرجاع</button></div></div>`).join('') : '<div class="empty"><div class="eico">🗑️</div><p>السلة فاضية.</p></div>'}</div>`;
+  body.querySelectorAll('[data-rs]').forEach((b) => b.onclick = async () => {
+    try { await api('/api/admin/trash/' + b.dataset.rs + '/restore', { method: 'POST' }); toast('اترجع'); renderTrash(body); } catch (e) { toast(e.message, true); }
   });
 }
 
