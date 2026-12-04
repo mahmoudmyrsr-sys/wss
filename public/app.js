@@ -1271,32 +1271,63 @@ async function renderDevices(body) {
   });
 }
 
+function normConfirm(x) {
+  return String(x || '')
+    .replace(/[\u0640\u064B-\u0652\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[ىی]/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function deleteSheet(kind, id, name, extra, done) {
   const wrap = document.createElement('div'); wrap.className = 'sheet-wrap';
   const isCo = kind === 'company';
+  const OK = 'حذف';
   wrap.innerHTML = `<div class="sheet"><h3>${isCo ? 'حذف الشركة' : 'حذف العامل'}</h3>
     <p style="line-height:1.9;margin:8px 0">هتحذف «${esc(name)}»${isCo ? ` ومعاها <b>${extra} عامل</b> وكل مساعديها` : ''}. العنصر بيروح لسلة المحذوفات وتقدر ترجعه خلال 30 يوم، وبعدها بيتمسح نهائي هو وصور البطاقات.</p>
     <label class="scard-hint" style="display:block;font-weight:700;margin-top:6px">اكتب «حذف» أو ${isCo ? 'اسم الشركة' : 'اسم العامل'} للتأكيد</label>
-    <input id="dl-typed" class="input" style="width:100%;margin:6px 0 4px" autocomplete="off">
-    <div class="err" id="dl-err" style="display:block;color:#ff8a98;min-height:18px"></div>
+    <input id="dl-typed" class="input" style="width:100%;margin:6px 0 4px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="حذف">
+    <div id="dl-state" class="scard-hint" style="display:block;min-height:20px;margin-bottom:4px;font-weight:700"></div>
+    <button class="btn btn-ghost btn-sm" data-a="fill" style="margin:0 0 10px">اكتب «حذف» بدالي</button>
     <button class="btn btn-danger" data-a="go" disabled>${isCo ? 'التالي' : 'حذف'}</button>
     <button class="btn btn-ghost" data-a="no" style="margin-top:10px">إلغاء</button></div>`;
   document.body.appendChild(wrap);
-  const inp = wrap.querySelector('#dl-typed'), go_ = wrap.querySelector('[data-a="go"]');
-  inp.oninput = () => { const t = inp.value.trim(); go_.disabled = !(t === 'حذف' || t === name); };
-  wrap.querySelector('[data-a="no"]').onclick = () => wrap.remove();
+  const inp = wrap.querySelector('#dl-typed'), go_ = wrap.querySelector('[data-a="go"]'), st = wrap.querySelector('#dl-state');
   let step = 1;
+  const matches = () => { const t = normConfirm(inp.value); return t === normConfirm(OK) || t === normConfirm(name); };
+  const sync = () => {
+    const raw = inp.value.trim(), ok = matches();
+    go_.disabled = !ok;
+    go_.style.opacity = '1';
+    go_.style.color = ok ? '' : 'rgba(255,255,255,.32)';
+    go_.style.borderColor = ok ? '' : 'rgba(255,255,255,.14)';
+    go_.style.background = ok ? 'rgba(201,48,44,.16)' : 'transparent';
+    st.style.color = ok ? '#7bd88f' : '#ff8a98';
+    st.textContent = !raw ? '' : ok ? '✓ تمام' : 'مش مطابق — اكتب «حذف» أو الاسم زي ما هو مكتوب فوق';
+  };
+  ['input', 'change', 'keyup', 'paste', 'blur', 'compositionend'].forEach((evn) => inp.addEventListener(evn, () => setTimeout(sync, 30)));
+  const iv = setInterval(() => { if (!document.body.contains(wrap)) return clearInterval(iv); sync(); }, 250);
+  const close = () => { clearInterval(iv); wrap.remove(); };
+  sync();
+  wrap.querySelector('[data-a="fill"]').onclick = () => { inp.value = OK; sync(); };
+  wrap.querySelector('[data-a="no"]').onclick = close;
   go_.onclick = async () => {
+    sync();
+    if (!matches()) { st.style.color = '#ff8a98'; st.textContent = 'لسه محتاج تكتب «حذف» أو الاسم بالظبط'; return; }
     if (isCo && step === 1) {
       step = 2;
       wrap.querySelector('h3').textContent = 'تأكيد أخير';
       wrap.querySelector('p').innerHTML = `آخر تأكيد: حذف الشركة «${esc(name)}» هيشيل <b>${extra} عامل</b> معاها. هتلاقيها في سلة المحذوفات 30 يوم.`;
-      wrap.querySelector('label').style.display = 'none'; inp.style.display = 'none';
-      go_.textContent = 'تأكيد حذف الشركة وعمالها'; return;
+      wrap.querySelector('label').style.display = 'none'; inp.style.display = 'none'; st.style.display = 'none';
+      wrap.querySelector('[data-a="fill"]').style.display = 'none';
+      go_.textContent = 'تأكيد حذف الشركة وعمالها'; go_.disabled = false; go_.style.color = ''; go_.style.borderColor = ''; go_.style.background = 'rgba(201,48,44,.16)'; return;
     }
     go_.disabled = true;
-    try { await api('/api/admin/trash/delete', { method: 'POST', body: { kind, id, confirm: inp.value.trim(), confirm2: isCo } }); wrap.remove(); toast('اتنقل لسلة المحذوفات'); done(); }
-    catch (e) { wrap.querySelector('#dl-err').textContent = e.message; go_.disabled = false; }
+    try { await api('/api/admin/trash/delete', { method: 'POST', body: { kind, id, confirm: inp.value.trim(), confirm2: isCo } }); close(); toast('اتنقل لسلة المحذوفات'); done(); }
+    catch (e) { st.style.display = 'block'; st.textContent = e.message; go_.disabled = false; }
   };
 }
 

@@ -724,6 +724,7 @@ async function handleApi(req, res, url) {
 
   /* ---------- سلة المحذوفات (الإدارة فقط، 30 يوم) ---------- */
   const TRASH_MS = 30 * 86400000;
+
   const trashOut = (e) => ({ id: e.id, kind: e.kind, label: e.label, companyName: e.companyName || '', deletedAt: e.deletedAt, deletedBy: e.deletedBy, daysLeft: Math.max(0, Math.ceil((Date.parse(e.purgeAt) - Date.now()) / 86400000)), workers: e.kind === 'company' ? e.data.workers.length : undefined, helpers: e.kind === 'company' ? e.data.helpers.length : undefined });
   const trashLog = (q, company) => logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'trash', q, company: company || '' });
   if (pathname === '/api/admin/trash' && method === 'GET') {
@@ -738,7 +739,7 @@ async function handleApi(req, res, url) {
     if (body.kind === 'worker') {
       const w = db.workers.find((x) => x.id === String(body.id || ''));
       if (!w) return fail(res, 404, 'العامل غير موجود');
-      if (typed !== 'حذف' && typed !== w.name) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم العامل للتأكيد', 'confirm');
+      if (normConfirm(typed) !== normConfirm('حذف') && normConfirm(typed) !== normConfirm(w.name)) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم العامل للتأكيد', 'confirm');
       db.workers = db.workers.filter((x) => x.id !== w.id);
       db.trash.push({ id: uid(), kind: 'worker', label: w.name, companyName: w.companyName || '', deletedAt: now, deletedBy: session.name || '', purgeAt, data: { worker: w } });
       saveDbNow();
@@ -748,7 +749,7 @@ async function handleApi(req, res, url) {
     if (body.kind === 'company') {
       const c = db.users.find((x) => x.id === String(body.id || '') && x.role === 'manager');
       if (!c) return fail(res, 404, 'الشركة غير موجودة');
-      if (typed !== 'حذف' && typed !== c.companyName) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم الشركة للتأكيد', 'confirm');
+      if (normConfirm(typed) !== normConfirm('حذف') && normConfirm(typed) !== normConfirm(c.companyName)) return fail(res, 400, 'اكتب كلمة «حذف» أو اسم الشركة للتأكيد', 'confirm');
       if (body.confirm2 !== true) return fail(res, 400, 'مطلوب التأكيد الأخير', 'confirm2');
       const workers = db.workers.filter((x) => x.companyId === c.id);
       const helpers = db.users.filter((x) => x.role === 'helper' && x.companyId === c.id);
@@ -1486,6 +1487,18 @@ async function pushToUsers(userIds, payload) {
   for (const { sub, r } of results) { if (r.ok) sent++; else { failed++; if (r.status === 404 || r.status === 410) dead.add(sub.endpoint); } }
   if (dead.size) db.push.subs = db.push.subs.filter((x) => !dead.has(x.endpoint));
   return { devices: subs.length, sent, failed };
+}
+
+/* مطابقة مرنة للكلمة المكتوبة: تتجاهل التشكيل والتطويل وتوحّد الألف والياء والتاء المربوطة والمسافات */
+function normConfirm(x) {
+  return String(x || '')
+    .replace(/[\u0640\u064B-\u0652\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[ىی]/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 function purgeTrash() {
