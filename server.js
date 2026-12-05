@@ -1040,15 +1040,17 @@ async function handleApi(req, res, url) {
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
     const rnd = (a, b) => a + Math.random() * (b - a);
     let out = data;
-    try {
-      out = markPhoto(data, {
-        email: session.email || session.name || '', code, at: new Date(),
-        // مكان وزاوية العلامة يتغيروا كل مرة الصورة تتفتح
-        angle: rnd(-34, -14), offsetX: rnd(-120, 120), offsetY: rnd(-120, 120),
-        bandAngle: rnd(-14, -3), bandOffsetY: rnd(0.26, 0.46), bandOffsetX: rnd(-60, 60),
-      });
-    } catch (e) {
-      out = data; // صيغة مش مدعومة: بنسلم الأصل بدل ما الصورة تبوظ
+    if (session.role !== 'admin') { // الأدمن بيشوف الأصل النضيف
+      try {
+        out = markPhoto(data, {
+          email: session.email || session.name || '', code, at: new Date(),
+          // مكان وزاوية العلامة يتغيروا كل مرة الصورة تتفتح
+          angle: rnd(-34, -14), offsetX: rnd(-120, 120), offsetY: rnd(-120, 120),
+          bandAngle: rnd(-14, -3), bandOffsetY: rnd(0.26, 0.46), bandOffsetX: rnd(-60, 60),
+        });
+      } catch (e) {
+        out = data; // صيغة مش مدعومة: بنسلم الأصل بدل ما الصورة تبوظ
+      }
     }
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store, no-cache, must-revalidate', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
     return res.end(out);
