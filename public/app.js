@@ -292,9 +292,12 @@ const contactBox = () => `<div style="margin-top:16px;border:1px solid rgba(241,
     </div>`;
 
 /* شاشة خدمة العملاء */
-function supportView() {
+async function supportView() {
   const u = state.user || {};
-  const greet = new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
+  // التحية على توقيت القاهرة من السيرفر، مش ساعة الجهاز
+  let hour = new Date().getHours();
+  try { const t = await api('/api/time'); if (t && Number.isFinite(t.hour)) hour = t.hour; } catch (e) { /* ساعة الجهاز كخطة بديلة */ }
+  const greet = hour < 12 ? 'صباح الخير' : 'مساء الخير';
   const who = u.role === 'manager' ? `${u.name || ''} من ${u.companyName || ''}`.trim() : String(u.name || '').trim();
   const text = `${greet}، أنا ${who}`.trim();
   const wa = 'https://wa.me/201121156900?text=' + encodeURIComponent(text);

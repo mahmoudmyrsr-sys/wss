@@ -1093,6 +1093,12 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { results: mapped, count: mapped.length, city, companies: companyTotals(q, by, city), scope: session.role === 'viewer' ? 'limited' : 'full' });
   }
 
+  /* ---------- توقيت القاهرة للسيرفر (تحية خدمة العملاء) ---------- */
+  if (pathname === '/api/time' && method === 'GET') {
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false }).format(new Date()));
+    return sendJson(res, 200, { hour: Number.isFinite(hour) ? hour : 0 });
+  }
+
   /* ---------- بيانات المسؤول عن الشركة (الإدارة + حسابات البحث) ---------- */
   const cm = /^\/api\/companies\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (cm && method === 'GET') {
