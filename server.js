@@ -369,6 +369,8 @@ function publicUser(u) {
     id: u.id,
     role: hm ? 'manager' : u.role,
     isHelper: helperUser,
+    // شركة جديدة بتفضل «معلقة» لحد موافقة الإدارة (الحسابات القديمة من غير الحقل = معتمدة)
+    approval: helperUser ? undefined : (u.role === 'manager' ? (u.approval || 'approved') : undefined),
     helperTerms: helperUser ? HELPER_TERMS : undefined,
     helperTermsAt: helperUser ? (u.helperTermsAcceptedAt || '') : undefined,
     name: u.name,
@@ -508,6 +510,7 @@ async function handleApi(req, res, url) {
       name, companyName, companyAddress, nationalId, residence, city, phone, email,
       salt, passwordHash: hash,
       active: true,
+      approval: 'pending',   // لازم موافقة الإدارة قبل ما الشركة تشتغل
       createdAt: new Date().toISOString()
     };
     stampTerms(user);
@@ -534,6 +537,7 @@ async function handleApi(req, res, url) {
       noteAttempt('acct|' + email, false);
       return fail(res, 401, 'البيانات أو كلمة السر غير صحيحة');
     }
+    if (user.approval === 'rejected') return fail(res, 403, 'حساب الشركة ده مش معتمد. كلم الإدارة');
     noteAttempt(key, true);
     setCookie(res, 'sid', makeSession(user.id), SESSION_TTL_MS / 1000);
     return sendJson(res, 200, { user: pu(user) });
@@ -634,6 +638,14 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { user: publicUser(session) });
   }
   if (session.role === 'manager' && session.termsVersion !== TERMS_VERSION) return sendJson(res, 403, { error: 'لازم توافق على الشروط والأحكام والضوابط الأول', code: 'terms' });
+  /* شركة جديدة لسه مستنية موافقة الإدارة: ممنوع أي شغل على البيانات قبل الموافقة */
+  if (session.role === 'manager' && (session.approval || 'approved') !== 'approved') {
+    const PENDING_OK = ['/api/me', '/api/auth/logout', '/api/auth/change-password', '/api/auth/accept-terms', '/api/announcements', '/api/push/key', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/fcm'];
+    if (!PENDING_OK.includes(pathname)) {
+      const rejected = session.approval === 'rejected';
+      return sendJson(res, 403, { error: rejected ? 'حساب شركتك مش معتمد. كلم الإدارة.' : 'حساب شركتك لسه في انتظار موافقة الإدارة', code: rejected ? 'rejected' : 'pending' });
+    }
+  }
 
   /* ---------- مساعدو الشركة ---------- */
   const MAX_HELPERS = 3;
@@ -847,7 +859,7 @@ async function handleApi(req, res, url) {
       id: uid(),
       companyId: cid,
       ...data.worker,
-      companyName: data.worker.companyName || coUser.companyName,
+      companyName: coUser.companyName || '',
       companyAddress: coUser.companyAddress || '',
       idFront: front,
       idBack: back,
@@ -887,6 +899,7 @@ async function handleApi(req, res, url) {
         return fail(res, e.status || 400, 'الصورة كبيرة أو غير صالحة', e.field);
       }
       Object.assign(worker, data.worker, { updatedAt: new Date().toISOString() });
+      if (isCo) worker.companyName = coUser.companyName || worker.companyName;   // الاسم دايما من الحساب
       saveDbNow();
       return sendJson(res, 200, { worker });
     }
@@ -1229,6 +1242,7 @@ async function handleApi(req, res, url) {
         viewers: db.users.filter((u) => u.role === 'viewer').length,
         resets: db.resets.filter((r) => r.status === 'open').length,
         devices: (db.devices || []).filter((d) => d.status === 'pending').length,
+        pending: companies.filter((c) => (c.approval || 'approved') === 'pending').length,
         trash: db.trash.length
       },
       companies: companies.map((c) => ({
@@ -1291,6 +1305,30 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  /* ---------- اعتماد الشركات الجديدة (موافقة/رفض الإدارة) ---------- */
+  const approvalM = /^\/api\/admin\/users\/([0-9a-f-]{36})\/approval$/.exec(pathname);
+  if (approvalM && method === 'POST') {
+    if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
+    const u = db.users.find((x) => x.id === approvalM[1] && x.role === 'manager');
+    if (!u) return fail(res, 404, 'الشركة غير موجودة');
+    const body = await readBody(req);
+    const act = body.action;
+    if (act !== 'approve' && act !== 'reject') return fail(res, 400, 'طلب غير صحيح');
+    u.approval = act === 'approve' ? 'approved' : 'rejected';
+    u.approvalAt = new Date().toISOString();
+    u.approvalBy = session.name || '';
+    if (act === 'reject') u.sessionsValidFrom = Date.now();
+    saveDbNow();
+    logWrite({ t: new Date().toISOString(), uid: session.id, user: session.name || '', kind: 'company', q: (act === 'approve' ? 'اعتماد شركة: ' : 'رفض شركة: ') + (u.companyName || u.name), company: u.companyName || '' });
+    pushToUsers([u.id], {
+      id: 'approval-' + u.id,
+      title: act === 'approve' ? 'تم اعتماد حساب شركتك' : 'حساب شركتك لم يُعتمد',
+      body: act === 'approve' ? 'حساب «' + (u.companyName || u.name) + '» اتفعّل، وتقدر تضيف عمالك دلوقتي.' : 'حساب «' + (u.companyName || u.name) + '» ما اتوافقش عليه. كلم إدارة السجل لو محتاج توضيح.',
+      url: '/'
+    }).catch(() => {});
+    return sendJson(res, 200, { ok: true, approval: u.approval });
+  }
+
   if (pathname === '/api/admin/export.csv' && method === 'GET') {
     if (session.role !== 'admin') return fail(res, 403, 'الإدارة فقط');
     const q = clean(url.searchParams.get('q') || '', 60);
@@ -1325,7 +1363,6 @@ function validateWorker(body, existing) {
   const address = clean(body.address, 200);
   const maritalStatus = clean(body.maritalStatus, 30);
   const phone = clean(body.phone, 20);
-  const companyName = clean(body.companyName, 100);
 
   if (name.length < 3) return { error: 'اكتب اسم العامل', field: 'name' };
   if (job.length < 2) return { error: 'اكتب الوظيفة', field: 'job' };
@@ -1336,10 +1373,10 @@ function validateWorker(body, existing) {
   if (address.length < 3) return { error: 'اكتب عنوان السكن بالتفصيل', field: 'address' };
   if (!maritalStatus) return { error: 'اختر الحالة الاجتماعية', field: 'maritalStatus' };
   if (!validPhone(phone)) return { error: 'رقم الهاتف لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', field: 'phone' };
-  if (companyName.length < 2) return { error: 'اكتب اسم الشركة', field: 'companyName' };
+  // اسم الشركة مبقاش بياخده من الفورم: بيتحدد من حساب المسؤول نفسه (أو بيفضل زي ما هو عند التعديل)
 
   return {
-    worker: { name, job, residence, city, nationalId, address, maritalStatus, phone, companyName }
+    worker: { name, job, residence, city, nationalId, address, maritalStatus, phone }
   };
 }
 

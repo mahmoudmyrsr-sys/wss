@@ -31,6 +31,7 @@ async function api(path, opts = {}) {
     err.status = res.status;
     err.code = data.code;
     if (data.code === 'device' && typeof state !== 'undefined' && state.user && state.user.role === 'viewer') { state.user.device = data.device || 'pending'; setTimeout(() => router(), 0); }
+    if ((data.code === 'pending' || data.code === 'rejected') && typeof state !== 'undefined' && state.user) { state.user.approval = data.code; setTimeout(() => router(), 0); }
     throw err;
   }
   return data;
@@ -212,8 +213,30 @@ function checkWorker(body, opts) {
   if (opts && opts.requireCity && !SINAI_CITIES.includes((body.city || '').trim())) e.city = 'اختر المدينة بجنوب سيناء';
   if ((body.address || '').trim().length < 3) e.address = 'اكتب عنوان السكن بالتفصيل';
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
-  if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
   return e;
+}
+
+function companyPendingView() {
+  const rej = state.user.approval === 'rejected';
+  app.innerHTML = `
+  <div class="screen" id="co-pend">
+    <div class="topbar" style="border-radius:0 0 22px 22px"><div class="topbar-row"><span style="width:50px"></span><div class="brand-title">حساب الشركة</div><span style="width:50px"></span></div></div>
+    <div class="card" style="text-align:center;padding:28px 18px">
+      <div style="font-size:46px;margin-bottom:10px">${rej ? '🚫' : '⏳'}</div>
+      <h3 style="margin-bottom:10px">${rej ? 'الحساب مش معتمد' : 'حسابك في انتظار الموافقة'}</h3>
+      <p class="muted small" style="line-height:1.9">${rej ? 'الإدارة ماوافقتش على الحساب ده. كلم إدارة السجل لو محتاج توضيح.' : 'وصلنا تسجيل شركتك، ومستنيين موافقة الإدارة. لما يتوافق عليه هتفتح الشاشة لوحدها وتقدر تضيف عمالك. ممنوع إدخال أي بيانات قبل الموافقة.'}</p>
+      <p class="muted small" style="margin-top:10px">الشركة: ${esc(state.user.companyName || '')}</p>
+      <p class="muted small">المسؤول: ${esc(state.user.name || '')}</p>
+      <button class="btn btn-ghost" id="co-ref" style="margin-top:16px">تحديث الحالة</button>
+      <button class="link" id="co-out" style="margin-top:12px">تسجيل الخروج</button>
+    </div>
+  </div>`;
+  const check = async () => {
+    try { const { user } = await api('/api/me'); if (!user) { state.user = null; location.hash = '#/login'; return router(); } if (user.approval !== state.user.approval) { state.user = user; return router(); } } catch (e) { if (e && e.status === 401) { state.user = null; location.hash = '#/login'; return router(); } }
+  };
+  document.getElementById('co-ref').onclick = check;
+  document.getElementById('co-out').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); state.user = null; location.hash = '#/login'; router(); };
+  if (!rej) { const t = setInterval(() => { if (!document.getElementById('co-pend')) { clearInterval(t); return; } check(); }, 8000); }
 }
 
 const TERMS = [
@@ -413,7 +436,7 @@ async function workerFormView(id) {
         <div class="field" data-f="address"><label>عنوان السكن <span class="hint">بالتفصيل</span></label><input name="address" value="${esc(w.address)}" placeholder="الشارع - رقم العمارة - الدور"><div class="err"></div></div>
         <div class="row">
           <div class="field" data-f="phone"><label>رقم الهاتف <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" value="${esc(w.phone)}"><div class="err"></div></div>
-          <div class="field" data-f="companyName"><label>اسم الشركة</label><input name="companyName" value="${esc(w.companyName)}"><div class="err"></div></div>
+          <div class="field"><label>اسم الشركة</label><div style="padding:11px 12px;border:1px dashed rgba(212,175,55,.55);border-radius:12px;background:rgba(255,255,255,.05);color:#d8c98f">${esc(state.user.companyName || w.companyName || '')}</div><div class="hint" style="margin-top:4px">بيتحدد من حسابك، مينفعش يتغير من هنا</div></div>
         </div>
       </div>
 
@@ -896,7 +919,7 @@ async function adminView() {
     </div>
     <div class="tabs">
       <button class="tab ${state.tab === 'search' ? 'on' : ''}" data-tab="search">البحث</button>
-      <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات</button>
+      <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات${data.stats.pending ? ' (' + data.stats.pending + ')' : ''}</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
       <button class="tab ${state.tab === 'devices' ? 'on' : ''}" data-tab="devices">الأجهزة${data.stats.devices ? ' (' + data.stats.devices + ')' : ''}</button>
@@ -997,6 +1020,15 @@ function adminResultRow(w) {
   </div>`;
 }
 
+async function companyApproval(id, action) {
+  try {
+    await api('/api/admin/users/' + id + '/approval', { method: 'POST', body: { action } });
+    toast(action === 'approve' ? 'تم اعتماد الشركة' : 'تم رفض الشركة');
+    state.tab = 'companies';
+    adminView();
+  } catch (e) { toast(e.message, true); }
+}
+
 function renderCompanies(body, data) {
   if (typeof state.coQ !== 'string') state.coQ = '';
   const digits = (x) => String(x || '').replace(/\D/g, '');
@@ -1026,16 +1058,19 @@ function renderCompanies(body, data) {
         <div class="worker" style="align-items:flex-start">
           <div class="wavatar">${esc(initials(c.companyName))}</div>
           <div class="worker-main">
-            <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}</div>
+            <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}${(c.approval || 'approved') === 'pending' ? ' <span style="background:#fff4e0;color:#a86a00;border:1px solid #f0c060;border-radius:8px;padding:1px 7px;font-size:11px">معلقة</span>' : (c.approval === 'rejected' ? ' <span style="background:#ffe8e8;color:#c8102e;border-radius:8px;padding:1px 7px;font-size:11px">مرفوضة</span>' : '')}</div>
             <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
             <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}${c.city ? ' · ' + esc(c.city) : ''}</div>
             <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
+            ${(c.approval || 'approved') === 'pending' ? `<div style="display:flex;gap:6px;margin-top:8px"><button class="btn" data-appr="${c.id}" style="padding:6px 10px;font-size:13px;background:#0f7b4f;color:#fff;border:0">✔ موافقة</button><button class="btn btn-ghost" data-rej="${c.id}" style="padding:6px 10px;font-size:13px;color:#c8102e;border-color:#c8102e">✕ رفض</button></div>` : ''}
             <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
             <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
           </div>
           <button class="badge-role" data-cw="${c.id}" style="border:1px solid rgba(212,175,55,.45);cursor:pointer;font-family:inherit">${c.workerCount} عامل ‹</button>
         </div>`).join('') : ((term0 || wantCity) ? `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة${term0 ? ' لـ «' + esc(state.coQ) + '»' : ''}${wantCity ? ' في ' + esc(wantCity) : ''}.</p></div>` : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`);
     list.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
+    list.querySelectorAll('[data-appr]').forEach((b) => { b.onclick = () => companyApproval(b.dataset.appr, 'approve'); });
+    list.querySelectorAll('[data-rej]').forEach((b) => { b.onclick = () => companyApproval(b.dataset.rej, 'reject'); });
     list.querySelectorAll('[data-company]').forEach((el) => { el.onclick = () => go('#/company/' + el.dataset.company); });
     list.querySelectorAll('[data-cw]').forEach((b) => { b.onclick = () => go('#/company/' + b.dataset.cw + '/workers'); });
     list.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
@@ -1576,6 +1611,7 @@ async function router() {
   if (state.user.isHelper && state.user.needsTerms) return helperTermsView();
   if (state.user.mustChange || hash === '#/password') return passwordView();
   if (state.user.role === 'viewer' && state.user.device !== 'approved') return devicePendingView();
+  if (state.user.role === 'manager' && state.user.approval && state.user.approval !== 'approved') return companyPendingView();
   if (state.user.needsTerms) return termsGateView();
   showAnnouncement();
   maybeAskPush();
