@@ -64,6 +64,30 @@ const msgPhone = 'رقم الموبايل لازم يكون 11 رقم بالظب
 const initials = (name) => (name || '؟').trim().charAt(0);
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' });
 
+/* ------------------------------ العلامة المائية ------------------------------ */
+/* ستايل 1: نص مائل خفيف متكرر على الشاشة. فيه اسم الحساب وإيميله والتاريخ والوقت.
+   بتظهر لكل الحسابات ما عدا الأدمن. مفيش رقم موبايل. */
+const WM_ROWS = 18, WM_COLS = 3;
+let wmTimer = null;
+function wmShouldShow() { const u = state.user; return !!(u && u.role && u.role !== 'admin'); }
+function wmLabel() {
+  const u = state.user || {};
+  const d = new Date();
+  const date = d.toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const time = d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  return [String(u.name || '').trim(), String(u.email || '').trim(), date + ' · ' + time].filter(Boolean).join(' · ');
+}
+function wmRender() {
+  let layer = document.getElementById('wm-layer');
+  if (!wmShouldShow()) { if (layer) layer.remove(); if (wmTimer) { clearInterval(wmTimer); wmTimer = null; } return; }
+  if (!layer) { layer = document.createElement('div'); layer.id = 'wm-layer'; layer.setAttribute('aria-hidden', 'true'); document.body.appendChild(layer); }
+  const label = esc(wmLabel());
+  let html = '';
+  for (let i = 0; i < WM_ROWS * WM_COLS; i++) html += '<span dir="auto">' + label + '</span>';
+  layer.innerHTML = html;
+  if (!wmTimer) wmTimer = setInterval(wmRender, 30000);
+}
+
 function go(hash) {
   location.hash = hash;
   window.scrollTo({ top: 0 });
@@ -1663,7 +1687,8 @@ function homeRoute(user) {
   return '#/workers';
 }
 
-async function router() {
+async function router() { try { return await routerInner(); } finally { wmRender(); } }
+async function routerInner() {
   const hash = location.hash || '#/login';
   if (!state.user) {
     const { user } = await api('/api/me').catch(() => ({ user: null }));
