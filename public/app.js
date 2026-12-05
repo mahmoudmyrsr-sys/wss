@@ -69,7 +69,15 @@ const fmtDate = (iso) => new Date(iso).toLocaleDateString('ar-EG', { day: 'numer
    بتظهر لكل الحسابات ما عدا الأدمن. مفيش رقم موبايل. */
 const WM_ROWS = 18, WM_COLS = 3;
 let wmTimer = null;
-function wmShouldShow() { const u = state.user; return !!(u && u.role && u.role !== 'admin'); }
+function wmShouldShow() {
+  const u = state.user;
+  if (!u || !u.role || u.role === 'admin') return false;
+  const h = location.hash || '';
+  // شاشات إدخال ورفع الصور: مفيش علامة (الكاميرا وشاشة إضافة/تعديل العامل)
+  if (/^#\/worker\/(new|[0-9a-f-]{36}\/edit)(\/|$)/.test(h)) return false;
+  if (document.querySelector('.cam-ov')) return false;
+  return true;
+}
 function wmLabel() {
   const u = state.user || {};
   const d = new Date();
@@ -1603,11 +1611,12 @@ function captureCard(title) {
       </div>
       <input type="file" accept="image/*" capture="environment" style="display:none">`;
     document.body.appendChild(ov);
+    const wl = document.getElementById('wm-layer'); if (wl) wl.remove();
     const q = (s) => ov.querySelector(s);
     const video = q('video'), frame = q('.cam-frame'), stage = q('.cam-stage'), img = q('.cam-img'), fileIn = q('input[type=file]');
     const zoomWrap = q('.cam-zoom'), zoom = zoomWrap.querySelector('input');
     let stream = null, mode = 'cam', done = false;
-    const finish = (v) => { if (done) return; done = true; if (stream) stream.getTracks().forEach((t) => t.stop()); ov.remove(); resolve(v); };
+    const finish = (v) => { if (done) return; done = true; if (stream) stream.getTracks().forEach((t) => t.stop()); ov.remove(); try { wmRender(); } catch (e) {} resolve(v); };
     const frameRect = () => { const s = stage.getBoundingClientRect(), f = frame.getBoundingClientRect(); return { x: f.left - s.left, y: f.top - s.top, w: f.width, h: f.height, sw: s.width, sh: s.height }; };
     const dataUrlBytes = (u) => {
       const b = String(u || '').split(',')[1] || '';
