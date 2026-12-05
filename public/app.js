@@ -428,12 +428,12 @@ function registerView() {
         <div class="section-title"><span>صور بطاقة المسؤول</span></div>
         <div class="row" style="gap:12px;margin-bottom:6px">
           <div class="field" data-f="idFront" style="margin:0">
-            <label>الوجه (أمام)</label>
+            <label>الوجه (أمام) <span class="hint">مطلوب</span></label>
             <div class="upload" id="rup-front" data-side="front" role="button" tabindex="0"><span class="uico">📷</span><span class="utext">التقط أو ارفع صورة</span></div>
             <div class="err"></div>
           </div>
           <div class="field" data-f="idBack" style="margin:0">
-            <label>الضهر (خلف)</label>
+            <label>الضهر (خلف) <span class="hint">مطلوب</span></label>
             <div class="upload" id="rup-back" data-side="back" role="button" tabindex="0"><span class="uico">📷</span><span class="utext">التقط أو ارفع صورة</span></div>
             <div class="err"></div>
           </div>
