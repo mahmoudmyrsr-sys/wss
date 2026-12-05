@@ -72,7 +72,14 @@ let wmTimer = null;
 function wmShouldShow() {
   const u = state.user;
   if (!u || !u.role || u.role === 'admin') return false;
+  // شاشات مالهاش فايدة من العلامة: كلمة السر، الشروط، شاشات الانتظار، الإشعارات
+  if (u.isHelper && u.needsTerms) return false;
+  if (u.mustChange) return false;
+  if (u.role === 'viewer' && u.device !== 'approved') return false;
+  if (u.role === 'manager' && u.approval && u.approval !== 'approved') return false;
+  if (u.needsTerms) return false;
   const h = location.hash || '';
+  if (h === '' || h === '#/login' || h === '#/register' || h === '#/forgot' || h === '#/password') return false;
   // شاشات إدخال ورفع الصور: مفيش علامة (الكاميرا وشاشة إضافة/تعديل العامل)
   if (/^#\/worker\/(new|[0-9a-f-]{36}\/edit)(\/|$)/.test(h)) return false;
   if (document.querySelector('.cam-ov')) return false;
@@ -1907,11 +1914,12 @@ async function showAnnouncement() {
     document.getElementById('ann-bar')?.remove();
     const bar = document.createElement('div');
     bar.id = 'ann-bar';
-    bar.style.cssText = 'position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;z-index:9000;background:#0b2239;color:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.3);display:flex;gap:10px;align-items:flex-start;border-right:4px solid #d7263d';
+    bar.style.cssText = 'position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;z-index:10100;background:#0b2239;color:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.3);display:flex;gap:10px;align-items:flex-start;border-right:4px solid #d7263d';
     bar.innerHTML = '<div style="flex:1"><div style="font-weight:800;margin-bottom:3px"></div><div style="font-size:14px;line-height:1.6;color:#d6e0ea"></div></div><button aria-label="إغلاق" style="background:none;border:0;color:#fff;font-size:20px;padding:0 4px">✕</button>';
     bar.children[0].children[0].textContent = a.title; bar.children[0].children[1].textContent = a.body;
-    bar.querySelector('button').onclick = () => { localStorage.setItem('wss_seen_ann', a.id); bar.remove(); };
+    bar.querySelector('button').onclick = () => { localStorage.setItem('wss_seen_ann', a.id); bar.remove(); try { wmRender(); } catch (e) {} };
     document.body.appendChild(bar);
+    try { wmRender(); } catch (e) {}
   } catch (e) { /* مش مهم */ }
 }
 
