@@ -556,11 +556,15 @@ async function handleApi(req, res, url) {
       return fail(res, 409, 'الرقم القومي مسجل بالفعل', 'nationalId');
     }
 
+    let mgrFront = null, mgrBack = null;
+    try { mgrFront = saveDataUrlImage(body.idFront, 'front'); mgrBack = saveDataUrlImage(body.idBack, 'back'); } catch (e) { /* صيغة غير مدعومة */ }
+    if (!mgrFront || !mgrBack) return fail(res, 400, 'صور بطاقة المسؤول (وش وضهر) مطلوبة', !mgrFront ? 'idFront' : 'idBack');
     const { salt, hash } = hashPassword(password);
     const user = {
       id: uid(),
       role: 'manager',
       name, companyName, companyAddress, nationalId, residence, city, phone, email,
+      mgrIdFront: mgrFront, mgrIdBack: mgrBack,
       salt, passwordHash: hash,
       active: true,
       approval: 'pending',   // لازم موافقة الإدارة قبل ما الشركة تشتغل
@@ -1100,11 +1104,57 @@ async function handleApi(req, res, url) {
       id: u.id, companyName: u.companyName || '', companyAddress: u.companyAddress || '',
       managerName: u.name || '', nationalId: u.nationalId || '', residence: u.residence || '', city: u.city || '', email: u.email || '',
       createdAt: u.createdAt || null, active: u.active !== false,
-      workers: ws.length, workersActive: ws.filter((w) => (w.status || 'active') === 'active').length
+      workers: ws.length, workersActive: ws.filter((w) => (w.status || 'active') === 'active').length,
+      hasMgrPhotos: !!(u.mgrIdFront && u.mgrIdBack)
     };
     if (session.role === 'viewer') logOpen(session, 'company', { company: u.companyName || '' });
     if (session.role === 'admin') company.phone = u.phone || '';   // رقم الهاتف للإدارة فقط
     return sendJson(res, 200, { company });
+  }
+
+  /* ---------- بطاقة المسؤول: لينك مؤقت + صورة معلّمة ---------- */
+  const cmLinks = /^\/api\/companies\/([A-Za-z0-9_-]+)\/manager-photo-links$/.exec(pathname);
+  if (cmLinks && method === 'GET') {
+    if (!['viewer', 'admin'].includes(session.role)) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
+    const u = db.users.find((x) => x.id === cmLinks[1] && x.role === 'manager');
+    if (!u) return fail(res, 404, 'الشركة مش موجودة');
+    if (!u.mgrIdFront || !u.mgrIdBack) return fail(res, 404, 'مفيش بطاقة مسجلة للمسؤول');
+    const sid = cookies(req).sid || '';
+    const wantSide = url.searchParams.get('side') || '';
+    const sub = 'M' + u.id;
+    const mk = (side, file) => (file ? { url: `/api/companies/${u.id}/manager-photo/${side}?t=${encodeURIComponent(photoLinkToken(session.id, sub, side, sid))}`, expiresIn: 30 } : null);
+    const out = { expiresIn: 30 };
+    if (wantSide !== 'back') out.front = mk('front', u.mgrIdFront);
+    if (wantSide !== 'front') out.back = mk('back', u.mgrIdBack);
+    if (session.role !== 'admin') logOpen(session, 'reveal', { wid: 'M' + u.id, worker: (u.name || '') + ' — مسؤول شركة', company: u.companyName || '', side: wantSide || 'both' });
+    return sendJson(res, 200, out);
+  }
+  const cmPhoto = /^\/api\/companies\/([A-Za-z0-9_-]+)\/manager-photo\/(front|back)$/.exec(pathname);
+  if (cmPhoto && method === 'GET') {
+    if (!['viewer', 'admin'].includes(session.role)) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
+    const u = db.users.find((x) => x.id === cmPhoto[1] && x.role === 'manager');
+    if (!u) return fail(res, 404, 'الشركة مش موجودة');
+    const file = cmPhoto[2] === 'front' ? u.mgrIdFront : u.mgrIdBack;
+    if (!file) return fail(res, 404, 'الصورة غير موجودة');
+    const tok = readPhotoLinkToken(url.searchParams.get('t'), cookies(req).sid || '');
+    if (!tok || tok.w !== 'M' + u.id || tok.s !== cmPhoto[2] || tok.u !== session.id) return photoLinkExpiredPage(res);
+    const abs = path.join(UPLOAD_DIR, path.basename(file));
+    let data;
+    try { data = await fsp.readFile(abs); } catch { return fail(res, 404, 'الصورة غير موجودة'); }
+    let out = data;
+    if (session.role !== 'admin') {
+      const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const rnd = (a, b) => a + Math.random() * (b - a);
+      try {
+        out = markPhoto(data, {
+          email: session.email || session.name || '', code, at: new Date(),
+          angle: rnd(-34, -14), offsetX: rnd(-120, 120), offsetY: rnd(-120, 120),
+          bandAngle: rnd(-14, -3), bandOffsetY: rnd(0.26, 0.46), bandOffsetX: rnd(-60, 60),
+        });
+      } catch (e) { out = data; }
+    }
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store, no-cache, must-revalidate', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+    return res.end(out);
   }
 
   const cwm = /^\/api\/companies\/([A-Za-z0-9_-]+)\/workers$/.exec(pathname);

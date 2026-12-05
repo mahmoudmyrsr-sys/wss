@@ -388,6 +388,20 @@ function registerView() {
         <div class="field" data-f="phone"><label>رقم الهاتف المحمول <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
         <div class="field" data-f="email"><label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" placeholder="name@company.com"><div class="err"></div></div>
         <div class="field" data-f="password"><label>كلمة السر <span class="hint">8 حروف على الأقل</span></label><input name="password" type="password" placeholder="••••••••"><div class="err"></div></div>
+        <div class="section-title"><span>صور بطاقة المسؤول</span></div>
+        <div class="row" style="gap:12px;margin-bottom:6px">
+          <div class="field" data-f="idFront" style="margin:0">
+            <label>الوجه (أمام)</label>
+            <div class="upload" id="rup-front" data-side="front" role="button" tabindex="0"><span class="uico">📷</span><span class="utext">التقط أو ارفع صورة</span></div>
+            <div class="err"></div>
+          </div>
+          <div class="field" data-f="idBack" style="margin:0">
+            <label>الضهر (خلف)</label>
+            <div class="upload" id="rup-back" data-side="back" role="button" tabindex="0"><span class="uico">📷</span><span class="utext">التقط أو ارفع صورة</span></div>
+            <div class="err"></div>
+          </div>
+        </div>
+        <p class="muted small" style="margin:0 0 14px;line-height:1.8">بطاقتك مطلوبة للتحقق من هويتك، وبتظهر للإدارة وحسابات البحث.</p>
         <p class="muted small" style="margin:6px 0 12px;line-height:1.8">بتسجيلك بتوافق إن بياناتك وبيانات العاملين (بما فيها صور البطاقات) تتستخدم لأغراض التسجيل والتحقق فقط، ومش بتتشارك مع أي جهة تانية. تقدر تطلب تعديل أو حذف بياناتك من إدارة السجل في أي وقت. وكل حساب خاص بصاحبه، ممنوع مشاركة الإيميل أو كلمة السر مع حد.</p>
         <div class="field" data-f="terms"><label class="terms-row"><input type="checkbox" name="acceptTerms" id="reg-terms"><span>الموافقة على <a href="#" id="terms-open" class="terms-link">الشروط والأحكام والضوابط</a></span></label><div class="err"></div></div>
         <button class="btn btn-red" type="submit" id="reg-btn">إنشاء الحساب</button>
@@ -398,6 +412,22 @@ function registerView() {
 
   document.querySelector('[data-act="back"]').onclick = () => go('#/login');
   document.getElementById('terms-open').onclick = (e) => { e.preventDefault(); showTerms(); };
+  const rphotos = { front: null, back: null };
+  app.querySelectorAll('.upload[data-side]').forEach((box) => {
+    box.onclick = async () => {
+      const dataUrl = await captureCard(box.dataset.side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة');
+      if (!dataUrl) return;
+      rphotos[box.dataset.side] = dataUrl;
+      box.classList.add('has');
+      box.querySelector('.uico')?.remove();
+      let img = box.querySelector('img');
+      if (!img) { img = document.createElement('img'); box.prepend(img); }
+      img.src = dataUrl;
+      const t = box.querySelector('.utext');
+      if (t) t.textContent = 'تم اختيار الصورة — اضغط للتغيير';
+      const f = box.closest('.field'); if (f) { f.classList.remove('invalid'); const er = f.querySelector('.err'); if (er) er.textContent = ''; }
+    };
+  });
   const form = document.getElementById('reg-form');
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -409,6 +439,15 @@ function registerView() {
       toast(Object.values(errs)[0], true);
       return;
     }
+    if (!rphotos.front || !rphotos.back) {
+      const key = !rphotos.front ? 'idFront' : 'idBack';
+      const f = form.querySelector(`[data-f="${key}"]`);
+      if (f) { f.classList.add('invalid'); f.querySelector('.err').textContent = 'صور بطاقة المسؤول (وش وضهر) مطلوبة'; }
+      toast('صور بطاقة المسؤول (وش وضهر) مطلوبة', true);
+      return;
+    }
+    body.idFront = rphotos.front;
+    body.idBack = rphotos.back;
     const btn = document.getElementById('reg-btn');
     btn.disabled = true; btn.textContent = 'جاري التسجيل…';
     try {
@@ -649,7 +688,7 @@ async function companyView(id) {
       </div>
       <div class="divider"></div>
       ${kv('اسم المسؤول', c.managerName)}
-      ${kv('الرقم القومي', c.nationalId || '—')}
+      ${state.user.role === 'admin' ? kv('الرقم القومي', c.nationalId || '—') : `<div class="kv"><span class="k">الرقم القومي</span><span class="v" id="mgr-nid">${esc(c.hasMgrPhotos ? maskNid(c.nationalId) : (c.nationalId || '—'))}</span></div>`}
       ${kv('محل الإقامة', c.residence || '—')}
       ${kv('المدينة بجنوب سيناء', c.city || '—')}
       ${isViewer ? '' : kv('رقم الهاتف', c.phone || '—')}
@@ -658,10 +697,40 @@ async function companyView(id) {
       ${kv('حالة الحساب', c.active ? 'مفعّل' : 'موقوف')}
       ${kv('تاريخ التسجيل', c.createdAt ? fmtDate(c.createdAt) : '—')}
     </div>
+    <div class="section-title"><span>بطاقة مسؤول الشركة</span></div>
+    <div class="card">
+      ${c.hasMgrPhotos ? `<div class="id-photos locked" id="mgrph">
+        <div class="id-photo"><img data-side="front" alt="وجه بطاقة المسؤول"><span class="tag">الوجه</span></div>
+        <div class="id-photo"><img data-side="back" alt="ضهر بطاقة المسؤول"><span class="tag">الضهر</span></div>
+        <button class="btn btn-sm idph-show" id="mgrph-show">👁 عرض البطاقة</button>
+      </div>` : '<p class="muted small">مفيش بطاقة مسجلة للمسؤول.</p>'}
+    </div>
     ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-co" style="margin-top:14px">🗑 حذف الشركة</button></div>' : ''}
     <div style="height:30px"></div>
   </div>`;
   document.querySelector('[data-act="back"]').onclick = () => goReplace(state.user.role === 'admin' ? '#/admin' : '#/search');
+  const mgrBtn = document.getElementById('mgrph-show');
+  if (mgrBtn) {
+    mgrBtn.onclick = async () => {
+      mgrBtn.disabled = true; mgrBtn.textContent = '… بيتم العرض';
+      await loadCompanyPhotos(c.id);
+      document.getElementById('mgrph').classList.remove('locked');
+      const mn = document.getElementById('mgr-nid'); if (mn) mn.textContent = c.nationalId || '—';
+      mgrBtn.remove();
+      toast('تم تسجيل العرض في سجل الإدارة');
+    };
+    document.querySelectorAll('#mgrph .id-photo img').forEach((im, i) => {
+      lockImage(im);
+      im.onerror = async () => { const u = await mgrPhotoLink(c.id, im.dataset.side, true); if (u) im.src = u; };
+      im.onclick = () => {
+        if (document.getElementById('mgrph').classList.contains('locked')) return;
+        openPhotoViewer([
+          { get: () => mgrPhotoLink(c.id, 'front', true), label: 'وجه بطاقة المسؤول' },
+          { get: () => mgrPhotoLink(c.id, 'back', true), label: 'ضهر بطاقة المسؤول' }
+        ], i);
+      };
+    });
+  }
   const dco = document.getElementById('del-co'); if (dco) dco.onclick = () => deleteSheet('company', id, c.companyName, c.workers, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
 }
 
@@ -1832,6 +1901,36 @@ async function photoLink(wid, side, force) {
     return o.url;
   } catch { return null; }
 }
+/* بطاقة مسؤول الشركة: نفس فكرة لينك الصورة المؤقت */
+const mgrLinkCache = {};
+async function mgrPhotoLink(cid, side, force) {
+  const key = cid + ':' + side;
+  const c = mgrLinkCache[key];
+  if (!force && c && c.exp > Date.now()) return c.url;
+  try {
+    const r = await fetch(`/api/companies/${cid}/manager-photo-links?side=${encodeURIComponent(side)}`, { credentials: 'same-origin' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const o = j[side];
+    if (!o || !o.url) return null;
+    mgrLinkCache[key] = { url: o.url, exp: Date.now() + 20000 };
+    return o.url;
+  } catch { return null; }
+}
+async function loadCompanyPhotos(cid) {
+  try {
+    const r = await fetch(`/api/companies/${cid}/manager-photo-links`, { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const j = await r.json();
+    for (const side of ['front', 'back']) {
+      const im = document.querySelector(`#mgrph .id-photo img[data-side="${side}"]`);
+      if (!im || !j[side] || !j[side].url) continue;
+      mgrLinkCache[cid + ':' + side] = { url: j[side].url, exp: Date.now() + 20000 };
+      im.src = j[side].url;
+    }
+  } catch { /* الشبكة وقعت */ }
+}
+
 async function loadCardPhotos(wid) {
   // طلب واحد للوش والضهر مع بعض، عشان العرض يتسجل مرة واحدة في السجل
   try {
