@@ -268,6 +268,16 @@ function checkWorker(body, opts) {
   return e;
 }
 
+/* بوكس التواصل في شاشات الانتظار */
+const SUPPORT_PHONE = '01121156900';
+const contactBox = () => `<div style="margin-top:16px;border:1px solid rgba(241,217,138,.28);border-radius:14px;padding:14px 12px;background:rgba(241,217,138,.05)">
+      <div class="muted small" style="line-height:1.9">التأخير مش مقصود. لو محتاج الموافقة بسرعة، كلمنا على <b dir="ltr" style="color:#f1d98a;letter-spacing:.5px">${SUPPORT_PHONE}</b>.</div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <a class="btn btn-sm" href="tel:+201121156900" style="flex:1;text-align:center;text-decoration:none">اتصل بينا</a>
+        <a class="btn btn-ghost btn-sm" href="https://wa.me/201121156900" target="_blank" rel="noopener" style="flex:1;text-align:center;text-decoration:none">واتساب</a>
+      </div>
+    </div>`;
+
 function companyPendingView() {
   const rej = state.user.approval === 'rejected';
   app.innerHTML = `
@@ -279,6 +289,7 @@ function companyPendingView() {
       <p class="muted small" style="line-height:1.9">${rej ? 'الإدارة ماوافقتش على الحساب ده. كلم إدارة السجل لو محتاج توضيح.' : 'وصلنا تسجيل شركتك، ومستنيين موافقة الإدارة. لما يتوافق عليه هتفتح الشاشة لوحدها وتقدر تضيف عمالك. ممنوع إدخال أي بيانات قبل الموافقة.'}</p>
       <p class="muted small" style="margin-top:10px">الشركة: ${esc(state.user.companyName || '')}</p>
       <p class="muted small">المسؤول: ${esc(state.user.name || '')}</p>
+      ${contactBox()}
       <button class="btn btn-ghost" id="co-ref" style="margin-top:16px">تحديث الحالة</button>
       <button class="link" id="co-out" style="margin-top:12px">تسجيل الخروج</button>
     </div>
@@ -1484,6 +1495,7 @@ function devicePendingView() {
       <h3 style="margin-bottom:10px">${msg[0]}</h3>
       <p class="muted small" style="line-height:1.9">${msg[1]}</p>
       <p class="muted small" style="margin-top:10px">الحساب: ${esc(state.user.name || '')}</p>
+      ${contactBox()}
       <button class="btn btn-ghost" id="dev-ref" style="margin-top:16px">تحديث الحالة</button>
       <button class="link" id="dev-out" style="margin-top:12px">تسجيل الخروج</button>
     </div>
