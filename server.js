@@ -137,6 +137,44 @@ function readSession(token) {
 }
 
 
+/* لينك الصورة المؤقت: صالح دقيقة واحدة ومربوط بالجلسة نفسها */
+const PHOTO_LINK_TTL_MS = 60 * 1000;
+function sessHash(sessRaw) {
+  return crypto.createHash('sha256').update(String(sessRaw || '')).digest('hex').slice(0, 16);
+}
+function photoLinkToken(userId, wid, side, sessRaw) {
+  const payload = Buffer.from(JSON.stringify({ u: userId, w: wid, s: side, h: sessHash(sessRaw), e: Date.now() + PHOTO_LINK_TTL_MS })).toString('base64url');
+  return `${payload}.${sign(payload)}`;
+}
+function readPhotoLinkToken(token, sessRaw) {
+  if (!token || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = sign(payload);
+  if (!sig || sig.length !== expected.length) return null;
+  try { if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null; } catch { return null; }
+  try {
+    const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!d.e || d.e < Date.now()) return null;
+    if (d.h !== sessHash(sessRaw)) return null;
+    return d;
+  } catch {
+    return null;
+  }
+}
+function photoLinkExpiredPage(res) {
+  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>اللينك انتهت صلاحيته</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0d0f;color:#f5f0e6;font-family:system-ui,'Segoe UI',Tahoma,sans-serif;padding:24px}
+.b{max-width:420px;text-align:center;background:#17171b;border:1px solid #c8102e55;border-radius:16px;padding:28px 22px}
+h1{font-size:20px;margin:0 0 12px}p{font-size:15px;line-height:1.7;color:#cfc7b8;margin:0 0 10px}
+.s{display:inline-block;margin-top:8px;padding:8px 14px;border-radius:10px;background:#c8102e22;color:#f0a9a9;font-size:13px}</style></head>
+<body><div class="b"><h1>اللينك ده انتهت صلاحيته</h1>
+<p>لينكات صور البطاقة صالحة لدقيقة واحدة بس، ومربوطة بالجلسة اللي طلبتها. بعد كده اللينك ما بيفتحش.</p>
+<p>افتح صورة البطاقة تاني من داخل التطبيق وهيتولد لك لينك جديد.</p>
+<span class="s">كود الخطأ: 410</span></div></body></html>`;
+  res.writeHead(410, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  return res.end(html);
+}
+
 const toLatinDigits = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 function findByIdentifier(raw) {
   const v = toLatinDigits(raw).trim().toLowerCase();
@@ -967,6 +1005,17 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { worker });
   }
 
+  const linkMatch = /^\/api\/workers\/([0-9a-f-]{36})\/photo-links$/.exec(pathname);
+  if (linkMatch && method === 'GET') {
+    const worker = db.workers.find((w) => w.id === linkMatch[1]);
+    if (!worker) return fail(res, 404, 'غير موجود');
+    const allowed = session.role === 'admin' || session.role === 'viewer' || (isCo && worker.companyId === cid);
+    if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
+    const sid = cookies(req).sid || '';
+    const mk = (side, file) => (file ? { url: `/api/workers/${worker.id}/photo/${side}?t=${encodeURIComponent(photoLinkToken(session.id, worker.id, side, sid))}`, expiresIn: 60 } : null);
+    return sendJson(res, 200, { front: mk('front', worker.idFront), back: mk('back', worker.idBack), expiresIn: 60 });
+  }
+
   const photoMatch = /^\/api\/workers\/([0-9a-f-]{36})\/photo\/(front|back)$/.exec(pathname);
   if (photoMatch && method === 'GET') {
     const worker = db.workers.find((w) => w.id === photoMatch[1]);
@@ -975,6 +1024,9 @@ async function handleApi(req, res, url) {
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const file = photoMatch[2] === 'front' ? worker.idFront : worker.idBack;
     if (!file) return fail(res, 404, 'الصورة غير موجودة');
+    // لازم لينك مؤقت صالح ومربوط بالجلسة دي؛ أي لينك منتهي أو من جلسة تانية بياخد رسالة واضحة
+    const tok = readPhotoLinkToken(url.searchParams.get('t'), cookies(req).sid || '');
+    if (!tok || tok.w !== worker.id || tok.s !== photoMatch[2] || tok.u !== session.id) return photoLinkExpiredPage(res);
     if (session.role === 'viewer') logOpen(session, 'photo', { wid: worker.id, worker: worker.name, company: worker.companyName, side: photoMatch[2] });
     const abs = path.join(UPLOAD_DIR, path.basename(file));
     let data;

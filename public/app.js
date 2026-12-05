@@ -675,8 +675,8 @@ async function workerDetailView(id) {
     <div class="section-title"><span>بطاقة الرقم القومي</span></div>
     <div class="card">
       <div class="id-photos">
-        <div class="id-photo"><img src="/api/workers/${w.id}/photo/front" alt="وجه البطاقة"><span class="tag">الوجه</span></div>
-        <div class="id-photo"><img src="/api/workers/${w.id}/photo/back" alt="ضهر البطاقة"><span class="tag">الضهر</span></div>
+        <div class="id-photo"><img data-side="front" alt="وجه البطاقة"><span class="tag">الوجه</span></div>
+        <div class="id-photo"><img data-side="back" alt="ضهر البطاقة"><span class="tag">الضهر</span></div>
       </div>
     </div>
     ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-w" style="margin-top:14px">🗑 حذف العامل</button></div>' : ''}
@@ -685,7 +685,15 @@ async function workerDetailView(id) {
   const dw = document.getElementById('del-w'); if (dw) dw.onclick = () => deleteSheet('worker', id, w.name, 0, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
   document.querySelector('[data-act="back"]').onclick = () => { const back = state.workerBack; state.workerBack = null; goReplace(back || (state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers')); };
   const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
-  document.querySelectorAll('.id-photo img').forEach((im, i) => { im.style.cursor = 'zoom-in'; im.onclick = () => openPhotoViewer([{ src: im.src, label: 'وجه البطاقة' }, { src: document.querySelectorAll('.id-photo img')[1].src, label: 'ضهر البطاقة' }], i); });
+  loadCardPhotos(w.id);
+  document.querySelectorAll('.id-photo img').forEach((im, i) => {
+    im.style.cursor = 'zoom-in';
+    im.onerror = async () => { const u = await photoLink(w.id, im.dataset.side, true); if (u) im.src = u; };
+    im.onclick = () => openPhotoViewer([
+      { get: () => photoLink(w.id, 'front', true), label: 'وجه البطاقة' },
+      { get: () => photoLink(w.id, 'back', true), label: 'ضهر البطاقة' }
+    ], i);
+  });
   const sv = document.getElementById('scSave');
   if (sv) sv.onclick = async () => { try { await saveCard(id, document.getElementById('scExp').value); workerDetailView(id); } catch (e) { toast(e.message, true); } };
 }
@@ -1736,6 +1744,31 @@ if ('serviceWorker' in navigator) {
 
 
 /* ===== عرض الصورة بملء الشاشة مع تكبير ===== */
+/* لينك الصورة المؤقت (دقيقة واحدة) - بيتجاب من السيرفر قبل كل عرض */
+const photoLinkCache = {};
+async function photoLink(wid, side, force) {
+  const key = wid + ':' + side;
+  const c = photoLinkCache[key];
+  if (!force && c && c.exp > Date.now()) return c.url;
+  try {
+    const r = await fetch(`/api/workers/${wid}/photo-links`, { credentials: 'same-origin' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const o = j[side];
+    if (!o || !o.url) return null;
+    photoLinkCache[key] = { url: o.url, exp: Date.now() + 40000 };
+    return o.url;
+  } catch { return null; }
+}
+async function loadCardPhotos(wid) {
+  for (const side of ['front', 'back']) {
+    const im = document.querySelector(`.id-photo img[data-side="${side}"]`);
+    if (!im) continue;
+    const u = await photoLink(wid, side, true);
+    if (u) im.src = u;
+  }
+}
+
 function openPhotoViewer(items, start) {
   let idx = start || 0, scale = 1, tx = 0, ty = 0;
   const ov = document.createElement('div');
@@ -1751,7 +1784,8 @@ function openPhotoViewer(items, start) {
   const img = ov.querySelector('#pv-img');
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; };
   const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
-  const show = (i) => { idx = i; img.src = items[i].src; ov.querySelector('#pv-lbl').textContent = items[i].label; reset(); ov.querySelector('#pv-f').style.background = i === 0 ? '#c8102e' : 'rgba(255,255,255,.2)'; ov.querySelector('#pv-b').style.background = i === 1 ? '#c8102e' : 'rgba(255,255,255,.2)'; };
+  const show = async (i) => { idx = i; const it = items[i]; ov.querySelector('#pv-lbl').textContent = it.label; reset();
+    const src = it.get ? await it.get() : it.src; if (src) img.src = src; ov.querySelector('#pv-f').style.background = i === 0 ? '#c8102e' : 'rgba(255,255,255,.2)'; ov.querySelector('#pv-b').style.background = i === 1 ? '#c8102e' : 'rgba(255,255,255,.2)'; };
   const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
