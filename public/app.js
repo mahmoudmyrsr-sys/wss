@@ -79,7 +79,7 @@ function wmShouldShow() {
   if (u.role === 'manager' && u.approval && u.approval !== 'approved') return false;
   if (u.needsTerms) return false;
   const h = location.hash || '';
-  if (h === '' || h === '#/login' || h === '#/register' || h === '#/forgot' || h === '#/password') return false;
+  if (h === '' || h === '#/login' || h === '#/register' || h === '#/forgot' || h === '#/password' || h === '#/support') return false;
   // شاشات إدخال ورفع الصور: مفيش علامة (الكاميرا وشاشة إضافة/تعديل العامل)
   if (/^#\/worker\/(new|[0-9a-f-]{36}\/edit)(\/|$)/.test(h)) return false;
   if (document.querySelector('.cam-ov')) return false;
@@ -116,7 +116,14 @@ function goReplace(hash) {
   router();
 }
 
+const ICON_PHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 16.9v2.6a1.9 1.9 0 0 1-2.1 1.9 18.9 18.9 0 0 1-8.2-2.9 18.6 18.6 0 0 1-5.7-5.7A18.9 18.9 0 0 1 2.6 4.6 1.9 1.9 0 0 1 4.5 2.5h2.6a1.9 1.9 0 0 1 1.9 1.6c.1.9.3 1.8.7 2.6a1.9 1.9 0 0 1-.4 2L8.1 10.2a15.2 15.2 0 0 0 5.7 5.7l1.5-1.2a1.9 1.9 0 0 1 2-.4c.8.3 1.7.6 2.6.7a1.9 1.9 0 0 1 1.6 1.9z"/></svg>';
+const ICON_WA = '<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="#25D366" d="M12 2.05A9.95 9.95 0 0 0 2.05 12c0 1.76.46 3.42 1.27 4.86L2 22l5.27-1.3A9.95 9.95 0 1 0 12 2.05z"/><path fill="#ffffff" d="M15.9 13.72c-.25-.13-1.46-.72-1.69-.8-.23-.08-.4-.13-.56.13-.17.25-.65.8-.8.97-.14.17-.29.19-.54.06-.25-.13-.94-.35-1.79-1.11-.66-.59-1.1-1.32-1.23-1.57-.13-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.14.16-.25.25-.42.08-.17.04-.31-.02-.43-.06-.13-.56-1.34-.77-1.83-.2-.48-.4-.42-.56-.43h-.47c-.17 0-.43.06-.66.31-.23.25-.86.84-.86 2.05 0 1.21.88 2.38 1 2.55.13.17 1.74 2.66 4.21 3.63 2.47.97 2.47.65 2.92.61.45-.04 1.45-.59 1.65-1.16.2-.57.2-1.06.14-1.16-.06-.1-.23-.16-.47-.29z"/></svg>';
+
 function topbar(title, sub, opts = {}) {
+  const u = state.user || {};
+  const sup = (u.role === 'manager' || u.role === 'viewer')
+    ? `<button class="avatar" data-act="support" title="خدمة العملاء" aria-label="خدمة العملاء" style="margin-inline-end:8px;background:rgba(241,217,138,.16);border:1px solid rgba(241,217,138,.45)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f1d98a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5v-1.7a8 8 0 0 1 16 0v1.7"/><rect x="2.4" y="13" width="4.2" height="6.2" rx="1.7"/><rect x="17.4" y="13" width="4.2" height="6.2" rx="1.7"/><path d="M19.5 19.2v.5a2.3 2.3 0 0 1-2.3 2.3H13"/></svg></button>`
+    : '';
   return `
   <div class="topbar">
     <div class="topbar-row">
@@ -127,9 +134,9 @@ function topbar(title, sub, opts = {}) {
           <div class="brand-sub">${esc(sub)}</div>
         </div>
       </div>
-      ${opts.right || `<button class="avatar" data-act="menu" title="حسابي" aria-label="حسابي">
+      <div style="display:flex;align-items:center">${sup}${opts.right || `<button class="avatar" data-act="menu" title="حسابي" aria-label="حسابي">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c1.1-3.6 3.9-5.4 7.2-5.4s6.1 1.8 7.2 5.4"/></svg>
-      </button>`}
+      </button>`}</div>
     </div>
     ${opts.search || ''}
   </div>`;
@@ -283,6 +290,33 @@ const contactBox = () => `<div style="margin-top:16px;border:1px solid rgba(241,
         </a>
       </div>
     </div>`;
+
+/* شاشة خدمة العملاء */
+function supportView() {
+  const u = state.user || {};
+  const greet = new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
+  const who = u.role === 'manager' ? `${u.name || ''} من ${u.companyName || ''}`.trim() : String(u.name || '').trim();
+  const text = `${greet}، أنا ${who}`.trim();
+  const wa = 'https://wa.me/201121156900?text=' + encodeURIComponent(text);
+  app.innerHTML = `
+  <div class="screen" id="support-scr">
+    <div class="topbar" style="border-radius:0 0 22px 22px">
+      <div class="topbar-row">
+        <button class="link" style="color:#fff" data-act="back">‹ رجوع</button>
+        <div class="brand-title">خدمة العملاء</div>
+        <span style="width:50px"></span>
+      </div>
+    </div>
+    <div class="card" style="text-align:center;padding:26px 18px">
+      <div style="margin-bottom:10px"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#f1d98a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5v-1.7a8 8 0 0 1 16 0v1.7"/><rect x="2.4" y="13" width="4.2" height="6.2" rx="1.7"/><rect x="17.4" y="13" width="4.2" height="6.2" rx="1.7"/><path d="M19.5 19.2v.5a2.3 2.3 0 0 1-2.3 2.3H13"/></svg></div>
+      <h3 style="margin-bottom:8px">إحنا معاك، اختار اللي يناسبك</h3>
+      <p class="muted small" style="line-height:1.9;margin-bottom:18px">كلمنا على <b dir="ltr" style="color:#f1d98a">01121156900</b> أو راسلنا على واتساب، وهنرد عليك في أقرب وقت.</p>
+      <a class="btn" href="tel:+201121156900" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;padding:15px 16px">${ICON_PHONE}<span>اتصل بينا</span></a>
+      <a class="btn btn-ghost" href="${wa}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;padding:15px 16px;margin-top:10px">${ICON_WA}<span>واتساب</span></a>
+    </div>
+  </div>`;
+  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(u.role === 'viewer' ? '#/search' : '#/workers');
+}
 
 function companyPendingView() {
   const rej = state.user.approval === 'rejected';
@@ -1821,6 +1855,11 @@ function homeRoute(user) {
   return '#/workers';
 }
 
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-act="support"]');
+  if (b) { e.preventDefault(); go('#/support'); }
+});
+
 async function router() { try { return await routerInner(); } finally { wmRender(); } }
 async function routerInner() {
   const hash = location.hash || '#/login';
@@ -1852,6 +1891,7 @@ async function routerInner() {
       if (ADMIN_TABS.includes(parts[1])) state.tab = parts[1];
       return adminView();
     }
+    if (parts[0] === 'support' && (state.user.role === 'manager' || state.user.role === 'viewer')) return supportView();
     if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();
   } catch (err) {
     if (err.status === 401) { state.user = null; return loginView(); }
