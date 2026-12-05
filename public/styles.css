@@ -365,3 +365,7 @@ h1,h2,h3,.brand-title,.btn,.tab,.chip,.fab,.worker-name,.section-title,.stat b,.
 
 .field.invalid .upload{border-color:#d7263d !important; background:#2a1717 !important; color:#ff8a98 !important; border-style:solid}
 .field.invalid .err{color:#ff8a98; font-weight:700}
+
+/* شارة عدد على تبويب الشركات (شركات بتنتظر الموافقة) */
+.tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 6px;margin-inline-start:6px;border-radius:10px;background:var(--gold);color:#14100a;font-size:11.5px;font-weight:800;line-height:1;vertical-align:middle;box-shadow:0 0 8px rgba(212,175,55,.45)}
+.tab.on .tab-badge{background:#14100a;color:var(--gold-2);box-shadow:none}

@@ -919,7 +919,7 @@ async function adminView() {
     </div>
     <div class="tabs">
       <button class="tab ${state.tab === 'search' ? 'on' : ''}" data-tab="search">البحث</button>
-      <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات${data.stats.pending ? ' (' + data.stats.pending + ')' : ''}</button>
+      <button class="tab ${state.tab === 'companies' ? 'on' : ''}" data-tab="companies">الشركات${data.stats.pending ? '<span class="tab-badge">' + data.stats.pending + '</span>' : ''}</button>
       <button class="tab ${state.tab === 'accounts' ? 'on' : ''}" data-tab="accounts">حسابات البحث</button>
       <button class="tab ${state.tab === 'notify' ? 'on' : ''}" data-tab="notify">إشعارات</button>
       <button class="tab ${state.tab === 'devices' ? 'on' : ''}" data-tab="devices">الأجهزة${data.stats.devices ? ' (' + data.stats.devices + ')' : ''}</button>
@@ -1032,16 +1032,38 @@ async function companyApproval(id, action) {
 function renderCompanies(body, data) {
   if (typeof state.coQ !== 'string') state.coQ = '';
   const digits = (x) => String(x || '').replace(/\D/g, '');
+  const isPend = (c) => (c.approval || 'approved') === 'pending';
+  const pendingAll = data.companies.filter(isPend);
+  // الافتراضي: المعلقة لو فيه حاجة معلقة، وغير كده الكل
+  if (!pendingAll.length) state.coFilter = 'all';
+  else if (state.coFilter !== 'all') state.coFilter = 'pending';
   body.innerHTML = `
-    <div class="section-title"><span>الشركات المسجلة</span><span class="count" id="co-count">${data.companies.length}</span></div>
-    <div class="pad">
+    ${pendingAll.length ? `<div class="chips" style="margin:12px 0 0">
+      <button class="chip ${state.coFilter === 'pending' ? 'on' : ''}" data-cof="pending">معلقة ${pendingAll.length}</button>
+      <button class="chip ${state.coFilter === 'all' ? 'on' : ''}" data-cof="all">الكل</button>
+    </div>` : ''}
+    <div class="pad" style="margin-top:12px">
       <div style="display:flex;gap:8px;margin:0 0 10px">
         <input id="co-q" class="input" style="flex:1;margin:0" placeholder="اسم الشركة / المسؤول / الموبايل" value="${esc(state.coQ)}" autocomplete="off" autocorrect="off" spellcheck="false">
         <select id="co-city" class="input" style="width:130px;margin:0">${cityFilterOptions(state.coCity || '')}</select>
       </div>
       <div id="co-list"></div>
     </div>`;
-  const list = body.querySelector('#co-list'), q = body.querySelector('#co-q'), cnt = body.querySelector('#co-count');
+  const list = body.querySelector('#co-list'), q = body.querySelector('#co-q');
+  const coCard = (c) => `
+        <div class="worker" style="align-items:flex-start">
+          <div class="wavatar">${esc(initials(c.companyName))}</div>
+          <div class="worker-main">
+            <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}${(c.approval || 'approved') === 'pending' ? ' <span style="display:inline-block;white-space:nowrap;vertical-align:middle;margin-inline-start:6px;background:#fff4e0;color:#a86a00;border:1px solid #f0c060;border-radius:8px;padding:1px 7px;font-size:11px">معلقة</span>' : (c.approval === 'rejected' ? ' <span style="display:inline-block;white-space:nowrap;vertical-align:middle;margin-inline-start:6px;background:#ffe8e8;color:#c8102e;border-radius:8px;padding:1px 7px;font-size:11px">مرفوضة</span>' : '')}</div>
+            <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
+            <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}${c.city ? ' · ' + esc(c.city) : ''}</div>
+            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
+            ${(c.approval || 'approved') === 'pending' ? `<div style="display:flex;gap:6px;margin-top:8px"><button class="btn" data-appr="${c.id}" style="padding:6px 10px;font-size:13px;background:#0f7b4f;color:#fff;border:0">✔ موافقة</button><button class="btn btn-ghost" data-rej="${c.id}" style="padding:6px 10px;font-size:13px;color:#c8102e;border-color:#c8102e">✕ رفض</button></div>` : ''}
+            <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
+            <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
+          </div>
+          <button class="badge-role" data-cw="${c.id}" style="border:1px solid rgba(212,175,55,.45);cursor:pointer;font-family:inherit">${c.workerCount} عامل ‹</button>
+        </div>`;
   const paint = () => {
     const term0 = normConfirm(state.coQ);
     const wantCity = SINAI_CITIES.includes(state.coCity || '') ? state.coCity : '';
@@ -1053,21 +1075,21 @@ function renderCompanies(body, data) {
       return d.length >= 3 && (digits(c.phone).includes(d) || digits(c.email).includes(d));
     };
     const rows = data.companies.filter(hit);
-    cnt.textContent = (term0 || wantCity) ? `${rows.length} / ${data.companies.length}` : String(data.companies.length);
-    list.innerHTML = rows.length ? rows.map((c) => `
-        <div class="worker" style="align-items:flex-start">
-          <div class="wavatar">${esc(initials(c.companyName))}</div>
-          <div class="worker-main">
-            <div class="worker-name" data-company="${c.id}" style="cursor:pointer;text-decoration:underline dotted">${esc(c.companyName)}${(c.approval || 'approved') === 'pending' ? ' <span style="background:#fff4e0;color:#a86a00;border:1px solid #f0c060;border-radius:8px;padding:1px 7px;font-size:11px">معلقة</span>' : (c.approval === 'rejected' ? ' <span style="background:#ffe8e8;color:#c8102e;border-radius:8px;padding:1px 7px;font-size:11px">مرفوضة</span>' : '')}</div>
-            <div class="worker-meta">${esc(c.name)} · ${esc(c.phone)}</div>
-            <div class="worker-meta">${esc(c.companyAddress || 'بدون عنوان')}${c.city ? ' · ' + esc(c.city) : ''}</div>
-            <div class="worker-meta" dir="ltr" style="text-align:right">${esc(c.email)}</div>
-            ${(c.approval || 'approved') === 'pending' ? `<div style="display:flex;gap:6px;margin-top:8px"><button class="btn" data-appr="${c.id}" style="padding:6px 10px;font-size:13px;background:#0f7b4f;color:#fff;border:0">✔ موافقة</button><button class="btn btn-ghost" data-rej="${c.id}" style="padding:6px 10px;font-size:13px;color:#c8102e;border-color:#c8102e">✕ رفض</button></div>` : ''}
-            <button class="btn btn-ghost" data-reset="${c.id}" data-who="${esc(c.companyName)}" style="margin-top:8px;padding:6px 10px;font-size:13px">إصدار كلمة سر مؤقتة</button>
-            <button class="btn btn-ghost" data-delco="${c.id}" data-who="${esc(c.companyName)}" data-n="${c.workerCount}" style="margin-top:8px;padding:6px 10px;font-size:13px;color:#e05a4f">🗑 حذف</button>
-          </div>
-          <button class="badge-role" data-cw="${c.id}" style="border:1px solid rgba(212,175,55,.45);cursor:pointer;font-family:inherit">${c.workerCount} عامل ‹</button>
-        </div>`).join('') : ((term0 || wantCity) ? `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة${term0 ? ' لـ «' + esc(state.coQ) + '»' : ''}${wantCity ? ' في ' + esc(wantCity) : ''}.</p></div>` : `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`);
+    const pend = rows.filter(isPend);
+    const searching = !!(term0 || wantCity);
+    const noMatch = `<div class="empty"><div class="eico">🔎</div><p>مفيش شركة مطابقة${term0 ? ' لـ «' + esc(state.coQ) + '»' : ''}${wantCity ? ' في ' + esc(wantCity) : ''}.</p></div>`;
+    const noCompanies = `<div class="empty"><div class="eico">🏢</div><p>لسه مفيش شركات مسجلة.</p></div>`;
+    let html = '';
+    // قسم المعلقة فوق دايمًا، وبيظهر بس لما يكون فيه شركة بتنتظر
+    if (pend.length) {
+      html += `<div class="section-title" style="margin:0 0 8px"><span>بتنتظر موافقتك</span><span class="count">${pend.length}</span></div>` + pend.map(coCard).join('');
+    }
+    if (state.coFilter === 'all') {
+      html += `<div class="section-title" style="margin:${pend.length ? '20px' : '0'} 0 8px"><span>كل الشركات</span><span class="count">${searching ? rows.length + ' / ' + data.companies.length : rows.length}</span></div>` + (rows.length ? rows.map(coCard).join('') : (searching ? noMatch : noCompanies));
+    } else if (!pend.length) {
+      html = searching ? noMatch : `<div class="empty"><div class="eico">✅</div><p>مفيش شركات بتنتظر موافقتك دلوقتي.</p></div>`;
+    }
+    list.innerHTML = html;
     list.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetFor(b.dataset.reset, b.dataset.who); });
     list.querySelectorAll('[data-appr]').forEach((b) => { b.onclick = () => companyApproval(b.dataset.appr, 'approve'); });
     list.querySelectorAll('[data-rej]').forEach((b) => { b.onclick = () => companyApproval(b.dataset.rej, 'reject'); });
@@ -1075,6 +1097,13 @@ function renderCompanies(body, data) {
     list.querySelectorAll('[data-cw]').forEach((b) => { b.onclick = () => go('#/company/' + b.dataset.cw + '/workers'); });
     list.querySelectorAll('[data-delco]').forEach((b) => { b.onclick = () => deleteSheet('company', b.dataset.delco, b.dataset.who, b.dataset.n, () => { state.tab = 'trash'; adminView(); }); });
   };
+  body.querySelectorAll('[data-cof]').forEach((b) => {
+    b.onclick = () => {
+      state.coFilter = b.dataset.cof;
+      body.querySelectorAll('[data-cof]').forEach((x) => x.classList.toggle('on', x === b));
+      paint();
+    };
+  });
   q.oninput = () => { state.coQ = q.value; paint(); };
   body.querySelector('#co-city').onchange = (e) => { state.coCity = e.target.value; paint(); };
   paint();
