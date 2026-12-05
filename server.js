@@ -191,6 +191,8 @@ const clean = (v, max = 200) => String(v == null ? '' : v).trim().replace(/\s+/g
 // أول رقم 2 أو 3 (القرن) · السنة 01-99 · الشهر 01-12 · اليوم 01-31 · كود المحافظة
 const MSG_NID_FORM = 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)';
 const MSG_NID_ORDER = 'الرقم القومي مش مطابق لترتيب الكارنيه (أول رقم 2 أو 3، وبعده السنة ثم الشهر ثم اليوم ثم كود المحافظة)';
+// الموبايل: 11 رقم بالظبط ويبدأ بـ 010 أو 011 أو 012 أو 015
+const MSG_PHONE = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015';
 function nidProblem(v) {
   if (typeof v !== 'string' || !/^[0-9]{14}$/.test(v)) return MSG_NID_FORM;
   if (v[0] !== '2' && v[0] !== '3') return MSG_NID_ORDER;
@@ -507,7 +509,7 @@ async function handleApi(req, res, url) {
     { const nidMsg = nidProblem(nationalId); if (nidMsg) return fail(res, 400, nidMsg, 'nationalId'); }
     if (residence.length < 3) return fail(res, 400, 'اكتب محل الإقامة', 'residence');
     if (!SINAI_CITIES.includes(city)) return fail(res, 400, 'اختر المدينة بجنوب سيناء', 'city');
-    if (!validPhone(phone)) return fail(res, 400, 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', 'phone');
+    if (!validPhone(phone)) return fail(res, 400, MSG_PHONE, 'phone');
     if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
     if (!validPassword(password)) return fail(res, 400, 'كلمة السر لازم 8 حروف أو أرقام على الأقل', 'password');
     if (db.users.some((u) => u.email === email)) return fail(res, 409, 'الإيميل مسجل بالفعل', 'email');
@@ -561,7 +563,7 @@ async function handleApi(req, res, url) {
     // الرقم القومي هنا بيتبع نفس القواعد بالظبط (مفيش تحويل لأرقام عربي)
     const nationalId = clean(body.nationalId, 20).trim();
     const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
-    if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
+    if (!validPhone(phone)) return fail(res, 400, MSG_PHONE, 'phone');
     if (nationalId) { const nidMsg = nidProblem(nationalId); if (nidMsg) return fail(res, 400, nidMsg, 'nationalId'); }
     const note = clean(body.name, 80);
     const user = db.users.find((u) => u.role === 'manager' && u.phone === phone && (!nationalId || u.nationalId === nationalId));
@@ -677,7 +679,7 @@ async function handleApi(req, res, url) {
     const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
     if (name.length < 3) return fail(res, 400, 'اكتب اسم المساعد', 'name');
     if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
-    if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
+    if (!validPhone(phone)) return fail(res, 400, MSG_PHONE, 'phone');
     if (activeHelpers(session.id) >= MAX_HELPERS) return fail(res, 400, 'الحد الأقصى ' + MAX_HELPERS + ' مساعدين نشطين. أوقف مساعد الأول');
     if (db.users.some((u) => u.email === email)) return fail(res, 409, 'الإيميل مسجل بالفعل', 'email');
     const temp = makeTemp();
@@ -1389,7 +1391,7 @@ function validateWorker(body, existing) {
   }
   if (address.length < 3) return { error: 'اكتب عنوان السكن بالتفصيل', field: 'address' };
   if (!maritalStatus) return { error: 'اختر الحالة الاجتماعية', field: 'maritalStatus' };
-  if (!validPhone(phone)) return { error: 'رقم الهاتف لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', field: 'phone' };
+  if (!validPhone(phone)) return { error: MSG_PHONE, field: 'phone' };
   // اسم الشركة مبقاش بياخده من الفورم: بيتحدد من حساب المسؤول نفسه (أو بيفضل زي ما هو عند التعديل)
 
   return {

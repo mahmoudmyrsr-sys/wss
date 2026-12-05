@@ -762,7 +762,7 @@ function forgotView() {
       <h2 style="font-size:18px; margin-bottom:4px">نسيت كلمة السر أو الإيميل؟</h2>
       <p class="muted small" style="margin-bottom:12px;line-height:1.8">اكتب رقم موبايلك المسجل في الشركة، وهيوصل طلبك لإدارة السجل. هيتواصلوا معاك ويدوك كلمة سر مؤقتة وتغيّرها بعد الدخول.<br>ولو نسيت الإيميل بس: تقدر تدخل برقم الموبايل أو الرقم القومي بدل الإيميل.</p>
       <form id="fg-form" novalidate>
-        <div class="field" data-f="phone"><label>رقم الموبايل (المسجل)</label><input name="phone" inputmode="numeric" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
+        <div class="field" data-f="phone"><label>رقم الموبايل (المسجل) <span class="hint">11 رقم</span></label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" placeholder="01012345678"><div class="err"></div></div>
         <div class="field" data-f="nationalId"><label>الرقم القومي (اختياري، يساعدنا نتأكد)</label><input name="nationalId" inputmode="numeric" dir="ltr" placeholder="14 رقم"><div class="err"></div></div>
         <div class="field" data-f="name"><label>الاسم أو اسم الشركة (اختياري)</label><input name="name"><div class="err"></div></div>
         <button class="btn btn-red" type="submit" id="fg-btn">إرسال الطلب للإدارة</button>
@@ -776,8 +776,9 @@ function forgotView() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form); const btn = document.getElementById('fg-btn');
+    const phoneErr = RE_PHONE.test(String(fd.get('phone') || '').trim()) ? '' : msgPhone;
     const nidErr = String(fd.get('nationalId') || '').trim() ? nidProblem(fd.get('nationalId')) : '';
-    if (nidErr) { showFieldErrors(form, { nationalId: nidErr }); return; }
+    if (phoneErr || nidErr) { const errs = {}; if (phoneErr) errs.phone = phoneErr; if (nidErr) errs.nationalId = nidErr; showFieldErrors(form, errs); return; }
     btn.disabled = true;
     try {
       await api('/api/auth/forgot', { method: 'POST', body: { phone: fd.get('phone'), nationalId: fd.get('nationalId'), name: fd.get('name') } });
@@ -1367,7 +1368,7 @@ async function helpersSheet(temp) {
       <div class="section-title"><span>إضافة مساعد</span></div>
       <div class="field" data-f="name"><label>الاسم</label><input name="name" autocomplete="off"><div class="err"></div></div>
       <div class="field" data-f="email"><label>الإيميل (للدخول)</label><input name="email" type="email" dir="ltr" autocomplete="off"><div class="err"></div></div>
-      <div class="field" data-f="phone"><label>رقم الموبايل (11 رقم)</label><input name="phone" inputmode="numeric" dir="ltr" autocomplete="off"><div class="err"></div></div>
+      <div class="field" data-f="phone"><label>رقم الموبايل (11 رقم)</label><input name="phone" inputmode="tel" maxlength="11" dir="ltr" autocomplete="off"><div class="err"></div></div>
       <button class="btn" type="submit" ${act >= d.max ? 'disabled' : ''}>إضافة المساعد</button>
     </form>
     <button class="btn btn-ghost" data-a="close" style="margin-top:10px">إغلاق</button></div>`;
@@ -1381,6 +1382,7 @@ async function helpersSheet(temp) {
   const f = wrap.querySelector('#hform');
   f.onsubmit = async (ev) => {
     ev.preventDefault();
+    if (!RE_PHONE.test(String(f.phone.value || '').trim())) { showFieldErrors(f, { phone: msgPhone }); return; }
     try { const r = await api('/api/helpers', { method: 'POST', body: { name: f.name.value, email: f.email.value, phone: f.phone.value } }); helpersSheet({ name: r.helper.name, pw: r.tempPassword }); }
     catch (e) { if (e.field) showFieldErrors(f, { [e.field]: e.message }); else toast(e.message, true); }
   };
