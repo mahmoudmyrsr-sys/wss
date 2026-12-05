@@ -49,6 +49,17 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const RE_NID = /^[0-9]{14}$/;
 const RE_PHONE = /^01[0125][0-9]{8}$/;
 const msgNid = 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)';
+const msgNidOrder = 'الرقم القومي مش مطابق لترتيب الكارنيه (أول رقم 2 أو 3، وبعده السنة ثم الشهر ثم اليوم ثم كود المحافظة)';
+// نفس قواعد السيرفر: 14 رقم إنجليزي، وأول رقم 2 أو 3، والسنة والشهر واليوم وكود المحافظة
+function nidProblem(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!RE_NID.test(s)) return msgNid;
+  if (s[0] !== '2' && s[0] !== '3') return msgNidOrder;
+  const yy = +s.slice(1, 3), mm = +s.slice(3, 5), dd = +s.slice(5, 7), gov = +s.slice(7, 9);
+  if (yy < 1 || mm < 1 || mm > 12 || dd < 1 || dd > 31) return msgNidOrder;
+  const govOk = (gov >= 1 && gov <= 4) || (gov >= 11 && gov <= 19) || (gov >= 21 && gov <= 29) || (gov >= 31 && gov <= 35) || gov === 88;
+  return govOk ? '' : msgNidOrder;
+}
 const msgPhone = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015';
 const initials = (name) => (name || '؟').trim().charAt(0);
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -193,7 +204,7 @@ function checkRegister(body) {
   if ((body.name || '').trim().length < 3) e.name = 'اكتب الاسم بالكامل';
   if ((body.companyName || '').trim().length < 2) e.companyName = 'اكتب اسم الشركة';
   if ((body.companyAddress || '').trim().length < 3) e.companyAddress = 'اكتب عنوان الشركة';
-  if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
+  { const m = nidProblem(body.nationalId); if (m) e.nationalId = m; }
   if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
   if (!SINAI_CITIES.includes((body.city || '').trim())) e.city = 'اختر المدينة بجنوب سيناء';
   if (!RE_PHONE.test((body.phone || '').trim())) e.phone = msgPhone;
@@ -208,7 +219,9 @@ function checkWorker(body, opts) {
   if ((body.name || '').trim().length < 3) e.name = 'اكتب اسم العامل';
   if ((body.job || '').trim().length < 2) e.job = 'اكتب الوظيفة';
   if (!body.maritalStatus) e.maritalStatus = 'اختر الحالة الاجتماعية';
-  if (!RE_NID.test((body.nationalId || '').trim())) e.nationalId = msgNid;
+  // العامل القديم لو رقمه متغيرش، منعيدش فحصه بقواعد جديدة
+  const nidUnchanged = !!(opts && opts.originalNid && String(opts.originalNid) === String(body.nationalId || '').trim());
+  if (!nidUnchanged) { const m = nidProblem(body.nationalId); if (m) e.nationalId = m; }
   if ((body.residence || '').trim().length < 3) e.residence = 'اكتب محل الإقامة';
   if (opts && opts.requireCity && !SINAI_CITIES.includes((body.city || '').trim())) e.city = 'اختر المدينة بجنوب سيناء';
   if ((body.address || '').trim().length < 3) e.address = 'اكتب عنوان السكن بالتفصيل';
@@ -494,7 +507,7 @@ async function workerFormView(id) {
     const body = Object.fromEntries(new FormData(form).entries());
     if (photos.front) body.idFront = photos.front;
     if (photos.back) body.idBack = photos.back;
-    const errs = checkWorker(body, { requireCity: !id });
+    const errs = checkWorker(body, { requireCity: !id, originalNid: id ? w.nationalId : '' });
     if (!id) { if (!body.idFront) errs.idFront = 'صورة وجه البطاقة مطلوبة'; if (!body.idBack) errs.idBack = 'صورة ضهر البطاقة مطلوبة'; }
     if (!showFieldErrors(form, errs)) {
       toast(Object.values(errs)[0], true);

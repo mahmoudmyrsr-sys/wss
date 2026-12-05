@@ -187,8 +187,20 @@ const DUMMY_USER = { salt: DUMMY.salt, passwordHash: DUMMY.hash };
 
 const clean = (v, max = 200) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max);
 
+// الرقم القومي: 14 رقم إنجليزي بس، والترتيب زي الكارنيه
+// أول رقم 2 أو 3 (القرن) · السنة 01-99 · الشهر 01-12 · اليوم 01-31 · كود المحافظة
+const MSG_NID_FORM = 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)';
+const MSG_NID_ORDER = 'الرقم القومي مش مطابق لترتيب الكارنيه (أول رقم 2 أو 3، وبعده السنة ثم الشهر ثم اليوم ثم كود المحافظة)';
+function nidProblem(v) {
+  if (typeof v !== 'string' || !/^[0-9]{14}$/.test(v)) return MSG_NID_FORM;
+  if (v[0] !== '2' && v[0] !== '3') return MSG_NID_ORDER;
+  const yy = Number(v.slice(1, 3)), mm = Number(v.slice(3, 5)), dd = Number(v.slice(5, 7)), gov = Number(v.slice(7, 9));
+  if (yy < 1 || mm < 1 || mm > 12 || dd < 1 || dd > 31) return MSG_NID_ORDER;
+  const govOk = (gov >= 1 && gov <= 4) || (gov >= 11 && gov <= 19) || (gov >= 21 && gov <= 29) || (gov >= 31 && gov <= 35) || gov === 88;
+  return govOk ? '' : MSG_NID_ORDER;
+}
 function validNationalId(v) {
-  return /^[0-9]{14}$/.test(v);
+  return nidProblem(v) === '';
 }
 function validPhone(v) {
   return /^01[0125][0-9]{8}$/.test(v);
@@ -492,7 +504,7 @@ async function handleApi(req, res, url) {
     if (name.length < 3) return fail(res, 400, 'اكتب الاسم بالكامل', 'name');
     if (companyName.length < 2) return fail(res, 400, 'اكتب اسم الشركة', 'companyName');
     if (companyAddress.length < 3) return fail(res, 400, 'اكتب عنوان الشركة', 'companyAddress');
-    if (!validNationalId(nationalId)) return fail(res, 400, 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)', 'nationalId');
+    { const nidMsg = nidProblem(nationalId); if (nidMsg) return fail(res, 400, nidMsg, 'nationalId'); }
     if (residence.length < 3) return fail(res, 400, 'اكتب محل الإقامة', 'residence');
     if (!SINAI_CITIES.includes(city)) return fail(res, 400, 'اختر المدينة بجنوب سيناء', 'city');
     if (!validPhone(phone)) return fail(res, 400, 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', 'phone');
@@ -549,7 +561,7 @@ async function handleApi(req, res, url) {
     const nationalId = toLatinDigits(clean(body.nationalId, 20)).replace(/\s/g, '');
     const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
     if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
-    if (nationalId && !validNationalId(nationalId)) return fail(res, 400, 'الرقم القومي 14 رقم', 'nationalId');
+    if (nationalId && !/^[0-9]{14}$/.test(nationalId)) return fail(res, 400, 'الرقم القومي 14 رقم', 'nationalId');
     const note = clean(body.name, 80);
     const user = db.users.find((u) => u.role === 'manager' && u.phone === phone && (!nationalId || u.nationalId === nationalId));
     const open = db.resets.find((r) => r.status === 'open' && ((user && r.userId === user.id) || (!user && !r.userId && r.phone === phone)));
@@ -1369,7 +1381,11 @@ function validateWorker(body, existing) {
   if (residence.length < 3) return { error: 'اكتب محل الإقامة', field: 'residence' };
   if (!existing && !SINAI_CITIES.includes(city)) return { error: 'اختر المدينة بجنوب سيناء', field: 'city' };
   if (city && !SINAI_CITIES.includes(city)) return { error: 'اختر المدينة بجنوب سيناء من القائمة', field: 'city' };
-  if (!validNationalId(nationalId)) return { error: 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)', field: 'nationalId' };
+  // العامل الموجود لو رقمه القديم متغيرش من الفورم، منعيدش فحصه بقواعد جديدة
+  if (!(existing && existing.nationalId === nationalId)) {
+    const nidMsg = nidProblem(nationalId);
+    if (nidMsg) return { error: nidMsg, field: 'nationalId' };
+  }
   if (address.length < 3) return { error: 'اكتب عنوان السكن بالتفصيل', field: 'address' };
   if (!maritalStatus) return { error: 'اختر الحالة الاجتماعية', field: 'maritalStatus' };
   if (!validPhone(phone)) return { error: 'رقم الهاتف لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015', field: 'phone' };
