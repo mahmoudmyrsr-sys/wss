@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { markPhoto } = require('./photo-mark');
 const push = require('./push');
 const fcm = require('./fcm');
 
@@ -976,13 +977,18 @@ async function handleApi(req, res, url) {
     if (!file) return fail(res, 404, 'الصورة غير موجودة');
     if (session.role === 'viewer') logOpen(session, 'photo', { wid: worker.id, worker: worker.name, company: worker.companyName, side: photoMatch[2] });
     const abs = path.join(UPLOAD_DIR, path.basename(file));
+    let data;
+    try { data = await fsp.readFile(abs); } catch { return fail(res, 404, 'الصورة غير موجودة'); }
+    // العلامة بتتحرق في النسخة اللي بتتبعت بس؛ الملف الأصلي على السيرفر ما بيتغيرش
+    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+    let out = data;
     try {
-      const data = await fsp.readFile(abs);
-      res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'image/jpeg', 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
-      return res.end(data);
-    } catch {
-      return fail(res, 404, 'الصورة غير موجودة');
+      out = markPhoto(data, { email: session.email || session.name || '', code, at: new Date() });
+    } catch (e) {
+      out = data; // صيغة مش مدعومة: بنسلم الأصل بدل ما الصورة تبوظ
     }
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store, no-cache, must-revalidate', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+    return res.end(out);
   }
 
   /* ---------- كارنيه البحث: تعديل للإدارة والحسابات المصرّح لها فقط ---------- */
