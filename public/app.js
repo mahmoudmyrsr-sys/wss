@@ -1483,6 +1483,9 @@ function confirmSheet(title, text, onYes, yesLabel) {
 
 /* تصوير البطاقة داخل إطار بحجم البطاقة وقص الصورة على حدودها قبل الرفع (أصغر حجم من غير ما الكتابة تتأثر) */
 const CARD_RATIO = 1.586, CARD_OUT_W = 1000, CARD_Q = 0.82;
+// سقف حجم صورة الكارنيه بعد الضغط وقبل الرفع: بننزّل الجودة الأول وبعدين العرض،
+// وبنسيب أرضية للاتنين عشان أرقام البطاقة تفضل واضحة للبحث بالرقم القومي.
+const CARD_MAX_BYTES = 200 * 1024, CARD_MIN_Q = 0.55, CARD_MIN_W = 640;
 function captureCard(title) {
   return new Promise((resolve) => {
     const ov = document.createElement('div');
@@ -1505,11 +1508,28 @@ function captureCard(title) {
     let stream = null, mode = 'cam', done = false;
     const finish = (v) => { if (done) return; done = true; if (stream) stream.getTracks().forEach((t) => t.stop()); ov.remove(); resolve(v); };
     const frameRect = () => { const s = stage.getBoundingClientRect(), f = frame.getBoundingClientRect(); return { x: f.left - s.left, y: f.top - s.top, w: f.width, h: f.height, sw: s.width, sh: s.height }; };
+    const dataUrlBytes = (u) => {
+      const b = String(u || '').split(',')[1] || '';
+      return Math.floor(b.length * 3 / 4) - (b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0);
+    };
+    // بيعيد ترميز الصورة لحد ما تنزل تحت السقف: الجودة الأول، وبعدين العرض.
+    // لو وصلنا لأقل جودة وأقل عرض ومازالت كبيرة، بنرفعها زي ما هي (السيرفر بيسيب 5 ميجا كحماية).
     const outCanvas = (src, sx, sy, sw, sh) => {
       const c = document.createElement('canvas');
-      c.width = Math.min(CARD_OUT_W, Math.round(sw)); c.height = Math.round(c.width / CARD_RATIO);
-      c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', CARD_Q);
+      const ctx = c.getContext('2d');
+      let w = Math.min(CARD_OUT_W, Math.round(sw));
+      let q = CARD_Q;
+      let out = '';
+      for (let i = 0; i < 14; i++) {
+        c.width = w; c.height = Math.round(w / CARD_RATIO);
+        ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        out = c.toDataURL('image/jpeg', q);
+        if (dataUrlBytes(out) <= CARD_MAX_BYTES) break;
+        if (q > CARD_MIN_Q + 0.001) q = Math.max(CARD_MIN_Q, q - 0.07);
+        else if (w > CARD_MIN_W) w = Math.max(CARD_MIN_W, Math.round(w * 0.88));
+        else break;
+      }
+      return out;
     };
     // وضع تعديل صورة جاهزة: اسحب الصورة وكبّر لحد ما البطاقة تملا الإطار
     let st = { s: 1, base: 1, x: 0, y: 0 };
