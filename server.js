@@ -389,7 +389,7 @@ function publicUser(u) {
 
 // أحدث نسخ الغلاف (أندرويد / ويندوز). تتغير مع كل إصدار جديد.
 const APP_RELEASES = {
-  android: { code: 10, name: '1.9', tag: 'android-v1.9' },
+  android: { code: 11, name: '2.0', tag: 'android-v2.0' },
   desktop: { name: '1.0.0', tag: 'desktop-v1.0.0' }
 };
 
