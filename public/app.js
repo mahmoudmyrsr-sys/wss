@@ -273,8 +273,14 @@ const SUPPORT_PHONE = '01121156900';
 const contactBox = () => `<div style="margin-top:16px;border:1px solid rgba(241,217,138,.28);border-radius:14px;padding:14px 12px;background:rgba(241,217,138,.05)">
       <div class="muted small" style="line-height:1.9">التأخير مش مقصود. لو محتاج الموافقة بسرعة، كلمنا على <b dir="ltr" style="color:#f1d98a;letter-spacing:.5px">${SUPPORT_PHONE}</b>.</div>
       <div style="display:flex;gap:8px;margin-top:12px">
-        <a class="btn btn-sm" href="tel:+201121156900" style="flex:1;text-align:center;text-decoration:none">اتصل بينا</a>
-        <a class="btn btn-ghost btn-sm" href="https://wa.me/201121156900" target="_blank" rel="noopener" style="flex:1;text-align:center;text-decoration:none">واتساب</a>
+        <a class="btn btn-sm" href="tel:+201121156900" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 16.9v2.6a1.9 1.9 0 0 1-2.1 1.9 18.9 18.9 0 0 1-8.2-2.9 18.6 18.6 0 0 1-5.7-5.7A18.9 18.9 0 0 1 2.6 4.6 1.9 1.9 0 0 1 4.5 2.5h2.6a1.9 1.9 0 0 1 1.9 1.6c.1.9.3 1.8.7 2.6a1.9 1.9 0 0 1-.4 2L8.1 10.2a15.2 15.2 0 0 0 5.7 5.7l1.5-1.2a1.9 1.9 0 0 1 2-.4c.8.3 1.7.6 2.6.7a1.9 1.9 0 0 1 1.6 1.9z"/></svg>
+          <span>اتصل بينا</span>
+        </a>
+        <a class="btn btn-ghost btn-sm" href="https://wa.me/201121156900" target="_blank" rel="noopener" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="#25D366" d="M12 2.05A9.95 9.95 0 0 0 2.05 12c0 1.76.46 3.42 1.27 4.86L2 22l5.27-1.3A9.95 9.95 0 1 0 12 2.05z"/><path fill="#ffffff" d="M15.9 13.72c-.25-.13-1.46-.72-1.69-.8-.23-.08-.4-.13-.56.13-.17.25-.65.8-.8.97-.14.17-.29.19-.54.06-.25-.13-.94-.35-1.79-1.11-.66-.59-1.1-1.32-1.23-1.57-.13-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.14.16-.25.25-.42.08-.17.04-.31-.02-.43-.06-.13-.56-1.34-.77-1.83-.2-.48-.4-.42-.56-.43h-.47c-.17 0-.43.06-.66.31-.23.25-.86.84-.86 2.05 0 1.21.88 2.38 1 2.55.13.17 1.74 2.66 4.21 3.63 2.47.97 2.47.65 2.92.61.45-.04 1.45-.59 1.65-1.16.2-.57.2-1.06.14-1.16-.06-.1-.23-.16-.47-.29z"/></svg>
+          <span>واتساب</span>
+        </a>
       </div>
     </div>`;
 
