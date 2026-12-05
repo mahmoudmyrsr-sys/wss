@@ -118,6 +118,7 @@ function goReplace(hash) {
 
 const ICON_PHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 16.9v2.6a1.9 1.9 0 0 1-2.1 1.9 18.9 18.9 0 0 1-8.2-2.9 18.6 18.6 0 0 1-5.7-5.7A18.9 18.9 0 0 1 2.6 4.6 1.9 1.9 0 0 1 4.5 2.5h2.6a1.9 1.9 0 0 1 1.9 1.6c.1.9.3 1.8.7 2.6a1.9 1.9 0 0 1-.4 2L8.1 10.2a15.2 15.2 0 0 0 5.7 5.7l1.5-1.2a1.9 1.9 0 0 1 2-.4c.8.3 1.7.6 2.6.7a1.9 1.9 0 0 1 1.6 1.9z"/></svg>';
 const ICON_WA = '<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="#25D366" d="M12 2.05A9.95 9.95 0 0 0 2.05 12c0 1.76.46 3.42 1.27 4.86L2 22l5.27-1.3A9.95 9.95 0 1 0 12 2.05z"/><path fill="#ffffff" d="M15.9 13.72c-.25-.13-1.46-.72-1.69-.8-.23-.08-.4-.13-.56.13-.17.25-.65.8-.8.97-.14.17-.29.19-.54.06-.25-.13-.94-.35-1.79-1.11-.66-.59-1.1-1.32-1.23-1.57-.13-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.14.16-.25.25-.42.08-.17.04-.31-.02-.43-.06-.13-.56-1.34-.77-1.83-.2-.48-.4-.42-.56-.43h-.47c-.17 0-.43.06-.66.31-.23.25-.86.84-.86 2.05 0 1.21.88 2.38 1 2.55.13.17 1.74 2.66 4.21 3.63 2.47.97 2.47.65 2.92.61.45-.04 1.45-.59 1.65-1.16.2-.57.2-1.06.14-1.16-.06-.1-.23-.16-.47-.29z"/></svg>';
+const ICON_HEAD = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13.5v-1.7a8 8 0 0 1 16 0v1.7"/><rect x="2.4" y="13" width="4.2" height="6.2" rx="1.7"/><rect x="17.4" y="13" width="4.2" height="6.2" rx="1.7"/><path d="M19.5 19.2v.5a2.3 2.3 0 0 1-2.3 2.3H13"/></svg>';
 
 function topbar(title, sub, opts = {}) {
   const u = state.user || {};
@@ -172,6 +173,7 @@ function loginView() {
       <div class="divider"></div>
       <button class="btn btn-ghost" data-act="to-forgot" style="margin-bottom:10px">نسيت كلمة السر أو الإيميل؟</button>
       <button class="btn btn-ghost" data-act="to-register">تسجيل شركة جديدة</button>
+      <button class="btn btn-ghost" data-act="support" style="margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px">${ICON_HEAD}<span>خدمة العملاء</span></button>
     </div>
 
     <div class="auth-foot">
@@ -298,8 +300,9 @@ async function supportView() {
   let hour = new Date().getHours();
   try { const t = await api('/api/time'); if (t && Number.isFinite(t.hour)) hour = t.hour; } catch (e) { /* ساعة الجهاز كخطة بديلة */ }
   const greet = hour < 12 ? 'صباح الخير' : 'مساء الخير';
+  const guest = !u.role;
   const who = u.role === 'manager' ? `${u.name || ''} من ${u.companyName || ''}`.trim() : String(u.name || '').trim();
-  const text = `${greet}، أنا ${who}`.trim();
+  const text = guest ? `${greet}، أنا عندي استفسار عن التطبيق` : `${greet}، أنا ${who}`.trim();
   const wa = 'https://wa.me/201121156900?text=' + encodeURIComponent(text);
   app.innerHTML = `
   <div class="screen" id="support-scr">
@@ -318,7 +321,7 @@ async function supportView() {
       <a class="btn btn-ghost" href="${wa}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;padding:15px 16px;margin-top:10px">${ICON_WA}<span>واتساب</span></a>
     </div>
   </div>`;
-  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(u.role === 'viewer' ? '#/search' : '#/workers');
+  document.querySelector('[data-act="back"]').onclick = () => history.length > 1 ? history.back() : go(!u.role ? '#/login' : u.role === 'viewer' ? '#/search' : u.role === 'admin' ? '#/admin' : '#/workers');
 }
 
 function companyPendingView() {
@@ -1873,6 +1876,7 @@ async function routerInner() {
   if (!state.user) {
     if (hash === '#/register') return registerView();
     if (hash === '#/forgot') return forgotView();
+    if (hash === '#/support') return supportView();
     return loginView();
   }
   if (state.user.isHelper && state.user.needsTerms) return helperTermsView();
@@ -1894,7 +1898,7 @@ async function routerInner() {
       if (ADMIN_TABS.includes(parts[1])) state.tab = parts[1];
       return adminView();
     }
-    if (parts[0] === 'support' && (state.user.role === 'manager' || state.user.role === 'viewer')) return supportView();
+    if (parts[0] === 'support') return supportView();
     if (parts[0] === 'search' && state.user.role === 'viewer') return viewerView();
   } catch (err) {
     if (err.status === 401) { state.user = null; return loginView(); }
