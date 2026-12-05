@@ -658,7 +658,7 @@ async function workerDetailView(id) {
         </div>
       </div>
       <div class="divider"></div>
-      ${kv('الرقم القومي', w.nationalId)}
+      ${state.user.role === 'admin' ? kv('الرقم القومي', w.nationalId) : `<div class="kv"><span class="k">الرقم القومي</span><span class="v" id="nid-val">${esc(maskNid(w.nationalId))}</span></div>`}
       ${kv('محل الإقامة', w.residence)}
       ${kv('المدينة بجنوب سيناء', w.city || '—')}
       ${kv('عنوان السكن', w.address)}
@@ -674,9 +674,10 @@ async function workerDetailView(id) {
     ${historyBlock(w)}
     <div class="section-title"><span>بطاقة الرقم القومي</span></div>
     <div class="card">
-      <div class="id-photos">
+      <div class="id-photos locked" id="idph">
         <div class="id-photo"><img data-side="front" alt="وجه البطاقة"><span class="tag">الوجه</span></div>
         <div class="id-photo"><img data-side="back" alt="ضهر البطاقة"><span class="tag">الضهر</span></div>
+        <button class="btn btn-sm idph-show" id="idph-show">👁 عرض البطاقة</button>
       </div>
     </div>
     ${state.user.role === 'admin' ? '<div class="pad"><button class="btn btn-danger" id="del-w" style="margin-top:14px">🗑 حذف العامل</button></div>' : ''}
@@ -685,14 +686,24 @@ async function workerDetailView(id) {
   const dw = document.getElementById('del-w'); if (dw) dw.onclick = () => deleteSheet('worker', id, w.name, 0, () => { state.tab = 'trash'; go('#/admin'); adminView(); });
   document.querySelector('[data-act="back"]').onclick = () => { const back = state.workerBack; state.workerBack = null; goReplace(back || (state.user.role === 'admin' ? '#/admin' : state.user.role === 'viewer' ? '#/search' : '#/workers')); };
   const editBtn = document.querySelector('[data-act="edit"]'); if (editBtn) editBtn.onclick = () => go('#/worker/' + id + '/edit');
-  loadCardPhotos(w.id);
+  const showBtn = document.getElementById('idph-show');
+  if (showBtn) showBtn.onclick = async () => {
+    showBtn.disabled = true;
+    showBtn.textContent = '… بيتم العرض';
+    await loadCardPhotos(w.id);
+    document.getElementById('idph').classList.remove('locked');
+    showBtn.remove();
+    const nv = document.getElementById('nid-val'); if (nv) nv.textContent = w.nationalId;
+    toast('تم تسجيل العرض في سجل الإدارة');
+  };
   document.querySelectorAll('.id-photo img').forEach((im, i) => {
+    lockImage(im);
     im.style.cursor = 'zoom-in';
     im.onerror = async () => { const u = await photoLink(w.id, im.dataset.side, true); if (u) im.src = u; };
-    im.onclick = () => openPhotoViewer([
+    im.onclick = () => { if (im.closest('.id-photos').classList.contains('locked')) return; openPhotoViewer([
       { get: () => photoLink(w.id, 'front', true), label: 'وجه البطاقة' },
       { get: () => photoLink(w.id, 'back', true), label: 'ضهر البطاقة' }
-    ], i);
+    ], i); };
   });
   const sv = document.getElementById('scSave');
   if (sv) sv.onclick = async () => { try { await saveCard(id, document.getElementById('scExp').value); workerDetailView(id); } catch (e) { toast(e.message, true); } };
@@ -893,9 +904,20 @@ async function renderTermsLog(body) {
   document.getElementById('terms-back').onclick = () => renderSearchLog(body);
 }
 
+async function renderRevealLog(body) {
+  const d = await api('/api/admin/reveals');
+  body.innerHTML = `<div class="section-title"><span>سجل عرض البطاقات</span><span class="count">${d.total}</span></div>
+    <div class="pad">
+      <button class="btn btn-ghost btn-sm" id="rev-back" style="margin-bottom:10px">‹ رجوع لسجل البحث</button>
+      <p class="muted small" style="margin-bottom:10px">كل مرة حد يضغط «عرض البطاقة» بتتسجل هنا: مين، امتى، وبطاقة مين. السجل ده محفوظ على السيرفر ومحدش يقدر يمسحه.</p>
+      ${d.items.length ? d.items.map((e) => `<div class="card" style="padding:12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(e.user)}</b><span class="muted small">${e.side === 'back' ? 'ضهر البطاقة' : e.side === 'front' ? 'وش البطاقة' : 'الوش والضهر'}</span></div><div style="margin-top:4px">${esc(e.worker)} · ${esc(e.company || '')}</div><div class="muted small" style="margin-top:4px">${new Date(e.t).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div></div>`).join('') : '<div class="empty"><div class="eico">👁</div><p>مفيش عمليات عرض لسه.</p></div>'}
+    </div>`;
+  document.getElementById('rev-back').onclick = () => renderSearchLog(body);
+}
+
 async function renderSearchLog(body) {
   const f = state.logF || (state.logF = { user: '', q: '', from: '', to: '' });
-  const KIND = { trash: 'سلة المحذوفات', device: 'جهاز', helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
+  const KIND = { trash: 'سلة المحذوفات', device: 'جهاز', helper: 'مساعد', search: 'بحث', open: 'فتح بيانات عامل', photo: 'فتح صورة بطاقة', reveal: 'عرض صورة بطاقة', company: 'فتح بيانات شركة', deleted: 'حذف حساب' };
   const load = async () => {
     const p = new URLSearchParams();
     if (f.user) p.set('user', f.user);
@@ -922,7 +944,7 @@ async function renderSearchLog(body) {
   };
   body.innerHTML = `<div class="section-title"><span>سجل البحث</span><span class="count" id="log-count">…</span></div>
     <div class="pad">
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"><a class="btn btn-sm" style="text-align:center;text-decoration:none" href="/api/admin/searchlog.csv" download>⬇ تحميل سجل البحث (ملف CSV)</a><button class="btn btn-ghost btn-sm" id="log-terms">عرض سجل موافقات الشروط والأحكام ›</button></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"><a class="btn btn-sm" style="text-align:center;text-decoration:none" href="/api/admin/searchlog.csv" download>⬇ تحميل سجل البحث (ملف CSV)</a><button class="btn btn-ghost btn-sm" id="log-reveals">سجل عرض بطاقات العمال ›</button><button class="btn btn-ghost btn-sm" id="log-terms">عرض سجل موافقات الشروط والأحكام ›</button></div>
       <p class="muted small" style="margin-bottom:10px">كل بحث أو فتح بيانات/صور من حسابات البحث بيتسجل تلقائياً في السيرفر ومحدش يقدر يمسحه.</p>
       <select id="log-user" class="input" style="width:100%;margin-bottom:8px"><option value="">كل حسابات البحث</option></select>
       <input id="log-q" class="input" placeholder="اسم العامل أو الشركة أو كلمة البحث" value="${esc(f.q)}" style="width:100%;margin-bottom:8px">
@@ -930,6 +952,7 @@ async function renderSearchLog(body) {
       <div id="log-list"><div class="empty">تحميل…</div></div>
     </div>`;
   document.getElementById('log-terms').onclick = () => renderTermsLog(body);
+  document.getElementById('log-reveals').onclick = () => renderRevealLog(body);
   document.getElementById('log-user').onchange = (e) => { f.user = e.target.value; draw(); };
   let tm; document.getElementById('log-q').oninput = (e) => { f.q = e.target.value.trim(); clearTimeout(tm); tm = setTimeout(draw, 400); };
   document.getElementById('log-from').onchange = (e) => { f.from = e.target.value; draw(); };
@@ -1744,6 +1767,21 @@ if ('serviceWorker' in navigator) {
 
 
 /* ===== عرض الصورة بملء الشاشة مع تكبير ===== */
+/* قفل الصور: منع كليك يمين والضغط المطول والسحب */
+function lockImage(im) {
+  if (!im || im.dataset.locked) return;
+  im.dataset.locked = '1';
+  im.setAttribute('draggable', 'false');
+  im.addEventListener('contextmenu', (e) => { e.preventDefault(); toast('الصور محمية: مش مسموح بالحفظ أو النسخ', true); });
+  im.addEventListener('dragstart', (e) => e.preventDefault());
+  let t = null;
+  im.addEventListener('touchstart', () => { clearTimeout(t); t = setTimeout(() => toast('الضغط المطول مش مسموح على الصور', true), 600); }, { passive: true });
+  im.addEventListener('touchend', () => clearTimeout(t));
+  im.addEventListener('touchmove', () => clearTimeout(t));
+  im.addEventListener('touchcancel', () => clearTimeout(t));
+}
+const maskNid = (v) => { const s = String(v || ''); return s.length > 4 ? '•'.repeat(s.length - 4) + s.slice(-4) : s; };
+
 /* لينك الصورة المؤقت (دقيقة واحدة) - بيتجاب من السيرفر قبل كل عرض */
 const photoLinkCache = {};
 async function photoLink(wid, side, force) {
@@ -1751,7 +1789,7 @@ async function photoLink(wid, side, force) {
   const c = photoLinkCache[key];
   if (!force && c && c.exp > Date.now()) return c.url;
   try {
-    const r = await fetch(`/api/workers/${wid}/photo-links`, { credentials: 'same-origin' });
+    const r = await fetch(`/api/workers/${wid}/photo-links?side=${encodeURIComponent(side)}`, { credentials: 'same-origin' });
     if (!r.ok) return null;
     const j = await r.json();
     const o = j[side];
@@ -1761,12 +1799,18 @@ async function photoLink(wid, side, force) {
   } catch { return null; }
 }
 async function loadCardPhotos(wid) {
-  for (const side of ['front', 'back']) {
-    const im = document.querySelector(`.id-photo img[data-side="${side}"]`);
-    if (!im) continue;
-    const u = await photoLink(wid, side, true);
-    if (u) im.src = u;
-  }
+  // طلب واحد للوش والضهر مع بعض، عشان العرض يتسجل مرة واحدة في السجل
+  try {
+    const r = await fetch(`/api/workers/${wid}/photo-links`, { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const j = await r.json();
+    for (const side of ['front', 'back']) {
+      const im = document.querySelector(`.id-photo img[data-side="${side}"]`);
+      if (!im || !j[side] || !j[side].url) continue;
+      photoLinkCache[wid + ':' + side] = { url: j[side].url, exp: Date.now() + 40000 };
+      im.src = j[side].url;
+    }
+  } catch { /* الشبكة وقعت: الصورة تفضل مغبشة */ }
 }
 
 function openPhotoViewer(items, start) {
@@ -1782,6 +1826,7 @@ function openPhotoViewer(items, start) {
     '<button id="pv-r" style="padding:10px 22px;border:0;border-radius:12px;background:rgba(255,255,255,.2);color:#fff;font-size:15px">تصغير</button></div>';
   document.body.appendChild(ov);
   const img = ov.querySelector('#pv-img');
+  lockImage(img);
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; };
   const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
   const show = async (i) => { idx = i; const it = items[i]; ov.querySelector('#pv-lbl').textContent = it.label; reset();

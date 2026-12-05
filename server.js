@@ -1012,8 +1012,14 @@ async function handleApi(req, res, url) {
     const allowed = session.role === 'admin' || session.role === 'viewer' || (isCo && worker.companyId === cid);
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const sid = cookies(req).sid || '';
+    const wantSide = url.searchParams.get('side') || '';
     const mk = (side, file) => (file ? { url: `/api/workers/${worker.id}/photo/${side}?t=${encodeURIComponent(photoLinkToken(session.id, worker.id, side, sid))}`, expiresIn: 60 } : null);
-    return sendJson(res, 200, { front: mk('front', worker.idFront), back: mk('back', worker.idBack), expiresIn: 60 });
+    const out = { expiresIn: 60 };
+    if (wantSide !== 'back') out.front = mk('front', worker.idFront);
+    if (wantSide !== 'front') out.back = mk('back', worker.idBack);
+    // كل عرض لصورة بطاقة بيتسجل: مين، امتى، بطاقة مين
+    if (session.role !== 'admin') logOpen(session, 'reveal', { wid: worker.id, worker: worker.name, company: worker.companyName, side: wantSide || 'both', role: session.role });
+    return sendJson(res, 200, out);
   }
 
   const photoMatch = /^\/api\/workers\/([0-9a-f-]{36})\/photo\/(front|back)$/.exec(pathname);
@@ -1027,7 +1033,6 @@ async function handleApi(req, res, url) {
     // لازم لينك مؤقت صالح ومربوط بالجلسة دي؛ أي لينك منتهي أو من جلسة تانية بياخد رسالة واضحة
     const tok = readPhotoLinkToken(url.searchParams.get('t'), cookies(req).sid || '');
     if (!tok || tok.w !== worker.id || tok.s !== photoMatch[2] || tok.u !== session.id) return photoLinkExpiredPage(res);
-    if (session.role === 'viewer') logOpen(session, 'photo', { wid: worker.id, worker: worker.name, company: worker.companyName, side: photoMatch[2] });
     const abs = path.join(UPLOAD_DIR, path.basename(file));
     let data;
     try { data = await fsp.readFile(abs); } catch { return fail(res, 404, 'الصورة غير موجودة'); }
@@ -1276,6 +1281,23 @@ async function handleApi(req, res, url) {
     }).reverse();
     const users = db.users.filter((u) => u.role === 'viewer').map((u) => ({ id: u.id, name: u.name }));
     return sendJson(res, 200, { items: items.slice(0, 300), total: items.length, all: all.length, users });
+  }
+
+  if (pathname === '/api/admin/reveals' && method === 'GET') {
+    if (session.role !== 'admin') return fail(res, 403, 'الصفحة دي للإدارة فقط');
+    for (const k of [...pendingSearch.keys()]) logFlush(k);
+    const sp = url.searchParams;
+    const qF = norm(clean(sp.get('q') || '', 60));
+    const from = sp.get('from') ? Date.parse(sp.get('from')) : 0;
+    const to = sp.get('to') ? Date.parse(sp.get('to')) : Infinity;
+    const all = readSearchLog().filter((e) => e.kind === 'reveal');
+    const items = all.filter((e) => {
+      const t = Date.parse(e.t);
+      if (t < from || t > to) return false;
+      if (qF && !norm([e.worker, e.company, e.user].filter(Boolean).join(' ')).includes(qF)) return false;
+      return true;
+    }).reverse();
+    return sendJson(res, 200, { items: items.slice(0, 300), total: items.length, all: all.length });
   }
 
   const cairo = (iso) => { try { return new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Cairo', hour12: false }); } catch { return iso; } };
