@@ -192,7 +192,7 @@ const clean = (v, max = 200) => String(v == null ? '' : v).trim().replace(/\s+/g
 const MSG_NID_FORM = 'الرقم القومي لازم يكون 14 رقم بالظبط (أرقام إنجليزي فقط)';
 const MSG_NID_ORDER = 'الرقم القومي مش مطابق لترتيب الكارنيه (أول رقم 2 أو 3، وبعده السنة ثم الشهر ثم اليوم ثم كود المحافظة)';
 // الموبايل: 11 رقم بالظبط ويبدأ بـ 010 أو 011 أو 012 أو 015
-const MSG_PHONE = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015';
+const MSG_PHONE = 'رقم الموبايل لازم يكون 11 رقم بالظبط (أرقام إنجليزي فقط) ويبدأ بـ 010 أو 011 أو 012 أو 015';
 function nidProblem(v) {
   if (typeof v !== 'string' || !/^[0-9]{14}$/.test(v)) return MSG_NID_FORM;
   if (v[0] !== '2' && v[0] !== '3') return MSG_NID_ORDER;
@@ -562,7 +562,7 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     // الرقم القومي هنا بيتبع نفس القواعد بالظبط (مفيش تحويل لأرقام عربي)
     const nationalId = clean(body.nationalId, 20).trim();
-    const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
+    const phone = clean(body.phone, 20);
     if (!validPhone(phone)) return fail(res, 400, MSG_PHONE, 'phone');
     if (nationalId) { const nidMsg = nidProblem(nationalId); if (nidMsg) return fail(res, 400, nidMsg, 'nationalId'); }
     const note = clean(body.name, 80);
@@ -676,7 +676,7 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const name = clean(body.name, 80);
     const email = clean(body.email, 120).toLowerCase();
-    const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
+    const phone = clean(body.phone, 20);
     if (name.length < 3) return fail(res, 400, 'اكتب اسم المساعد', 'name');
     if (emailProblem(email)) return fail(res, 400, emailProblem(email), 'email');
     if (!validPhone(phone)) return fail(res, 400, MSG_PHONE, 'phone');

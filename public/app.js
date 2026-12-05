@@ -60,7 +60,7 @@ function nidProblem(v) {
   const govOk = (gov >= 1 && gov <= 4) || (gov >= 11 && gov <= 19) || (gov >= 21 && gov <= 29) || (gov >= 31 && gov <= 35) || gov === 88;
   return govOk ? '' : msgNidOrder;
 }
-const msgPhone = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015';
+const msgPhone = 'رقم الموبايل لازم يكون 11 رقم بالظبط (أرقام إنجليزي فقط) ويبدأ بـ 010 أو 011 أو 012 أو 015';
 const initials = (name) => (name || '؟').trim().charAt(0);
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' });
 
