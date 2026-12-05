@@ -776,6 +776,8 @@ function forgotView() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form); const btn = document.getElementById('fg-btn');
+    const nidErr = String(fd.get('nationalId') || '').trim() ? nidProblem(fd.get('nationalId')) : '';
+    if (nidErr) { showFieldErrors(form, { nationalId: nidErr }); return; }
     btn.disabled = true;
     try {
       await api('/api/auth/forgot', { method: 'POST', body: { phone: fd.get('phone'), nationalId: fd.get('nationalId'), name: fd.get('name') } });

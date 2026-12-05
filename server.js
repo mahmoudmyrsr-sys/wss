@@ -558,10 +558,11 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/auth/forgot' && method === 'POST') {
     if (hit('forgot|' + clientIp(req), 6, 3600 * 1000) || hit('forgot-all', 200, 3600 * 1000)) return fail(res, 429, 'طلبات كتير. جرب بعد ساعة');
     const body = await readBody(req);
-    const nationalId = toLatinDigits(clean(body.nationalId, 20)).replace(/\s/g, '');
+    // الرقم القومي هنا بيتبع نفس القواعد بالظبط (مفيش تحويل لأرقام عربي)
+    const nationalId = clean(body.nationalId, 20).trim();
     const phone = toLatinDigits(clean(body.phone, 20)).replace(/\s/g, '');
     if (!validPhone(phone)) return fail(res, 400, 'اكتب رقم موبايل صحيح (11 رقم)', 'phone');
-    if (nationalId && !/^[0-9]{14}$/.test(nationalId)) return fail(res, 400, 'الرقم القومي 14 رقم', 'nationalId');
+    if (nationalId) { const nidMsg = nidProblem(nationalId); if (nidMsg) return fail(res, 400, nidMsg, 'nationalId'); }
     const note = clean(body.name, 80);
     const user = db.users.find((u) => u.role === 'manager' && u.phone === phone && (!nationalId || u.nationalId === nationalId));
     const open = db.resets.find((r) => r.status === 'open' && ((user && r.userId === user.id) || (!user && !r.userId && r.phone === phone)));
