@@ -98,13 +98,16 @@ function markPhoto(jpegBuf, opts = {}) {
     }
   }
 
-  // 2) خط أوضح على شريط الاسم والرقم القومي (حوالي التلت الأوسط من الكارت)
-  const bandScale = Math.max(1, baseScale);
-  const b = textLayer(label, bandScale);
-  const bandAngle = Number.isFinite(opts.bandAngle) ? opts.bandAngle : -6;
-  const bandY = H * (Number.isFinite(opts.bandOffsetY) ? opts.bandOffsetY : 0.30);
-  const bandX = W * 0.5 + (opts.bandOffsetX || 0);
-  compositeRotated(img, W, H, b.buf, b.w, b.h, bandX, bandY, bandAngle, 0.20, 60);
+  // 2) خط رفيع مايل بشفافية قليلة فوق منطقة الاسم والرقم القومي في الكارت
+  const line = textLayer(label, 1);
+  const lineAngle = Number.isFinite(opts.bandAngle) ? opts.bandAngle : -7;
+  const lineY = H * (Number.isFinite(opts.bandOffsetY) ? opts.bandOffsetY : 0.36);
+  const lineAlpha = Number.isFinite(opts.bandAlpha) ? opts.bandAlpha : 0.34;
+  const reps = Math.max(1, Math.ceil(W / (line.w * 0.8)) + 1);
+  for (let i = 0; i < reps; i++) {
+    const lx = (i - (reps - 1) / 2) * line.w * 0.8 + (opts.bandOffsetX || 0);
+    compositeRotated(img, W, H, line.buf, line.w, line.h, W / 2 + lx, lineY, lineAngle, lineAlpha, 32);
+  }
 
   return jpeg.encode({ data: Buffer.from(img.buffer, img.byteOffset, img.byteLength), width: W, height: H }, 80).data;
 }

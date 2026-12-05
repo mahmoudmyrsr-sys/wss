@@ -981,9 +981,15 @@ async function handleApi(req, res, url) {
     try { data = await fsp.readFile(abs); } catch { return fail(res, 404, 'الصورة غير موجودة'); }
     // العلامة بتتحرق في النسخة اللي بتتبعت بس؛ الملف الأصلي على السيرفر ما بيتغيرش
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const rnd = (a, b) => a + Math.random() * (b - a);
     let out = data;
     try {
-      out = markPhoto(data, { email: session.email || session.name || '', code, at: new Date() });
+      out = markPhoto(data, {
+        email: session.email || session.name || '', code, at: new Date(),
+        // مكان وزاوية العلامة يتغيروا كل مرة الصورة تتفتح
+        angle: rnd(-34, -14), offsetX: rnd(-120, 120), offsetY: rnd(-120, 120),
+        bandAngle: rnd(-14, -3), bandOffsetY: rnd(0.26, 0.46), bandOffsetX: rnd(-60, 60),
+      });
     } catch (e) {
       out = data; // صيغة مش مدعومة: بنسلم الأصل بدل ما الصورة تبوظ
     }
