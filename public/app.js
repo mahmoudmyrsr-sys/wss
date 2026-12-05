@@ -1794,7 +1794,7 @@ async function photoLink(wid, side, force) {
     const j = await r.json();
     const o = j[side];
     if (!o || !o.url) return null;
-    photoLinkCache[key] = { url: o.url, exp: Date.now() + 40000 };
+    photoLinkCache[key] = { url: o.url, exp: Date.now() + 20000 };
     return o.url;
   } catch { return null; }
 }
@@ -1807,7 +1807,7 @@ async function loadCardPhotos(wid) {
     for (const side of ['front', 'back']) {
       const im = document.querySelector(`.id-photo img[data-side="${side}"]`);
       if (!im || !j[side] || !j[side].url) continue;
-      photoLinkCache[wid + ':' + side] = { url: j[side].url, exp: Date.now() + 40000 };
+      photoLinkCache[wid + ':' + side] = { url: j[side].url, exp: Date.now() + 20000 };
       im.src = j[side].url;
     }
   } catch { /* الشبكة وقعت: الصورة تفضل مغبشة */ }

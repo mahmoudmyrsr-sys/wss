@@ -138,7 +138,7 @@ function readSession(token) {
 
 
 /* لينك الصورة المؤقت: صالح دقيقة واحدة ومربوط بالجلسة نفسها */
-const PHOTO_LINK_TTL_MS = 60 * 1000;
+const PHOTO_LINK_TTL_MS = 30 * 1000;
 function sessHash(sessRaw) {
   return crypto.createHash('sha256').update(String(sessRaw || '')).digest('hex').slice(0, 16);
 }
@@ -1013,8 +1013,8 @@ async function handleApi(req, res, url) {
     if (!allowed) return fail(res, 403, 'مش من حقك تشوف الصورة دي');
     const sid = cookies(req).sid || '';
     const wantSide = url.searchParams.get('side') || '';
-    const mk = (side, file) => (file ? { url: `/api/workers/${worker.id}/photo/${side}?t=${encodeURIComponent(photoLinkToken(session.id, worker.id, side, sid))}`, expiresIn: 60 } : null);
-    const out = { expiresIn: 60 };
+    const mk = (side, file) => (file ? { url: `/api/workers/${worker.id}/photo/${side}?t=${encodeURIComponent(photoLinkToken(session.id, worker.id, side, sid))}`, expiresIn: 30 } : null);
+    const out = { expiresIn: 30 };
     if (wantSide !== 'back') out.front = mk('front', worker.idFront);
     if (wantSide !== 'front') out.back = mk('back', worker.idBack);
     // كل عرض لصورة بطاقة بيتسجل: مين، امتى، بطاقة مين
