@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const { markPhoto } = require('./photo-mark');
 const push = require('./push');
 const fcm = require('./fcm');
+const secure = require('./secure');
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
@@ -34,9 +35,18 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 let db = { users: [], workers: [], meta: {} };
 
+function serializeDb() { return JSON.stringify(secure.encryptTree(db), null, 2); }
 function loadDb() {
   if (fs.existsSync(DB_FILE)) {
-    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    const st = secure.countPlain(raw);
+    if (st.enc && !secure.enabled()) throw new Error('db.json مشفر لكن WSS_DATA_KEY مش موجود. السيرفر وقف علشان مايكتبش فوق البيانات.');
+    db = secure.decryptTree(raw); // بيرمي خطأ لو المفتاح غلط، وبنوقف من غير ما نلمس الملف
+    if (secure.enabled() && st.plain) {
+      // ترحيل: نتأكد إن التشفير ثم فك التشفير بيرجع نفس البيانات بالظبط قبل الكتابة
+      if (JSON.stringify(secure.decryptTree(secure.encryptTree(db))) !== JSON.stringify(db)) throw new Error('migration self-check failed');
+      saveDbNow(); console.log('[secure] تم تشفير ' + st.plain + ' حقل حساس في db.json');
+    }
   } else {
     db = { users: [], workers: [], meta: { createdAt: new Date().toISOString() } };
     saveDb();
@@ -50,14 +60,14 @@ function saveDb() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+    fs.writeFileSync(tmp, serializeDb());
     fs.renameSync(tmp, DB_FILE);
   }, 50);
 }
 
 function saveDbNow() {
   const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.writeFileSync(tmp, serializeDb());
   fs.renameSync(tmp, DB_FILE);
 }
 
@@ -67,6 +77,7 @@ const uid = () => crypto.randomUUID();
 const SEARCHLOG_FILE = path.join(DATA_DIR, 'searchlog.jsonl');
 const pendingSearch = new Map();
 function logWrite(entry) {
+  if (secure.enabled() && entry && secure.hasLongDigits(entry.q)) entry = Object.assign({}, entry, { q: secure.encStr(String(entry.q)) });
   try { fs.appendFileSync(SEARCHLOG_FILE, JSON.stringify(entry) + '\n'); } catch (e) { console.error('[searchlog] write failed'); }
 }
 function logFlush(userId) {
@@ -90,7 +101,7 @@ function readSearchLog() {
   let txt = '';
   try { txt = fs.readFileSync(SEARCHLOG_FILE, 'utf8'); } catch { return []; }
   const out = [];
-  for (const line of txt.split('\n')) { if (!line) continue; try { out.push(JSON.parse(line)); } catch {} }
+  for (const line of txt.split('\n')) { if (!line) continue; try { const e = JSON.parse(line); if (e && typeof e.q === 'string') e.q = secure.decStr(e.q); out.push(e); } catch {} }
   return out;
 }
 
@@ -659,21 +670,21 @@ async function handleApi(req, res, url) {
     const okTok = tok.length >= 32 && given.length === tok.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(tok));
     if (!okTok) { if (hit('syncfail|' + clientIp(req), 20, 15 * 60 * 1000)) return fail(res, 429, 'محاولات كتير'); return fail(res, 401, 'غير مصرح'); }
     if (method !== 'GET') return fail(res, 405, 'قراءة فقط');
-    if (pathname === '/api/sync/manifest') {
-      const companies = Object.fromEntries(db.users.filter((u) => u.role === 'manager').map((u) => [u.id, u]));
-      return sendJson(res, 200, { generatedAt: new Date().toISOString(), workers: db.workers.map((w) => {
-        const c = companies[w.companyId] || {};
-        const rec = Object.assign({}, w); delete rec.idFront; delete rec.idBack;
-        return { id: w.id, updatedAt: w.updatedAt || w.createdAt, record: rec, owner: { name: c.name || '', phone: c.phone || '', email: c.email || '' }, front: w.idFront ? path.basename(w.idFront) : null, back: w.idBack ? path.basename(w.idBack) : null };
-      }) });
-    }
-    if (pathname === '/api/sync/terms') return sendJson(res, 200, { items: db.users.filter((u) => u.role === 'manager').map((u) => ({ company: u.companyName, manager: u.name, nationalId: u.nationalId, acceptedAt: u.termsAcceptedAt || '', version: u.termsVersion || '', hash: u.termsHash || '', text: u.termsText || '' })) });
-    if (pathname === '/api/sync/searchlog') { for (const k of [...pendingSearch.keys()]) logFlush(k); return sendJson(res, 200, { items: readSearchLog() }); }
-    const sp = /^\/api\/sync\/photo\/([A-Za-z0-9._-]+)$/.exec(pathname);
-    if (sp) {
-      const abs = path.join(UPLOAD_DIR, path.basename(sp[1]));
-      try { const data = await fsp.readFile(abs); res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'image/jpeg', 'cache-control': 'no-store' }); return res.end(data); }
-      catch { return fail(res, 404, 'غير موجود'); }
+    if (pathname === '/api/sync/backup') {
+      if (!secure.enabled()) return fail(res, 503, 'الباك أب متوقف: مفتاح التشفير مش متظبط');
+      for (const k of [...pendingSearch.keys()]) logFlush(k);
+      const entries = []; let nfiles = 0;
+      entries.push(['db.json', Buffer.from(serializeDb(), 'utf8')]);
+      try { entries.push(['searchlog.jsonl', fs.readFileSync(SEARCHLOG_FILE)]); } catch {}
+      for (const f of fs.readdirSync(UPLOAD_DIR)) { try { entries.push(['uploads/' + f, fs.readFileSync(path.join(UPLOAD_DIR, f))]); nfiles++; } catch {} }
+      entries.unshift(['manifest.json', Buffer.from(JSON.stringify({ v: 1, at: new Date().toISOString(), workers: db.workers.length, companies: db.users.filter((u) => u.role === 'manager').length, files: nfiles }))]);
+      const h = crypto.createHash('sha256'); h.update(JSON.stringify(db));
+      for (const e of entries.slice(2)) { h.update(e[0]); h.update(e[1]); }
+      const dig = h.digest('hex');
+      const tar = secure.tarPack(entries);
+      const body = secure.sealArchive(tar);
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-backup-files': String(nfiles), 'x-backup-tar-bytes': String(tar.length), 'x-backup-digest': dig});
+      return res.end(body);
     }
     return fail(res, 404, 'غير موجود');
   }
@@ -1587,6 +1598,8 @@ function searchWorkers(q, by, city) {
 
 /* ------------------------------ الإقلاع ------------------------------ */
 
+secure.init();
+if (!secure.enabled()) console.warn('[secure] WSS_DATA_KEY مش متظبط: البيانات بتتخزن من غير تشفير');
 loadDb();
 // تثبيت نص الشروط مع كل موافقة سابقة (النسخة 1 هي النص الوحيد اللي اتعرض)
 (function backfillTerms() {
